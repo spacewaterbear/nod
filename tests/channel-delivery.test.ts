@@ -28,6 +28,11 @@ import { createChannels } from '../src/server/channels.ts';
 import { withFailureLog } from '../src/server/failure-log.ts';
 import { transaction } from '../src/server/transaction.ts';
 import type { LiveWork } from '../src/server/activity.ts';
+import {
+  createSimplexClient,
+  SimplexError,
+  type SimplexSocketFactory,
+} from '../src/providers/simplex/client.ts';
 
 const token = '987:fixture-never-live';
 
@@ -5010,3 +5015,145 @@ test(
     }
   },
 );
+
+function fakeSimplexSockets() {
+  const sockets: Array<{
+    handlers: Parameters<SimplexSocketFactory>[1];
+    sent: string[];
+    closed: boolean;
+  }> = [];
+  const factory: SimplexSocketFactory = (_url, handlers) => {
+    const socket = {
+      handlers,
+      sent: [] as string[],
+      closed: false,
+      send(data: string) {
+        socket.sent.push(data);
+      },
+      close() {
+        socket.closed = true;
+      },
+    };
+    sockets.push(socket);
+    return socket;
+  };
+  const reply = (index: number, request: number, resp: Record<string, unknown>) => {
+    const { corrId } = JSON.parse(sockets[index].sent[request]) as { corrId: string };
+    sockets[index].handlers.message(JSON.stringify({ corrId, resp }));
+  };
+  return { sockets, factory, reply };
+}
+
+test('simplex client matches responses by corrId', async () => {
+  const fake = fakeSimplexSockets();
+  const client = createSimplexClient({ url: 'ws://simplex.test', socket: fake.factory });
+  fake.sockets[0].handlers.open();
+  const first = client.request('/user');
+  const second = client.request('/_contacts 1');
+  fake.reply(0, 1, { type: 'contactsList' });
+  fake.reply(0, 0, { type: 'activeUser' });
+  assert.equal((await first).type, 'activeUser');
+  assert.equal((await second).type, 'contactsList');
+  client.close();
+});
+
+test('simplex client times out and ignores the late response', async () => {
+  const fake = fakeSimplexSockets();
+  const client = createSimplexClient({
+    url: 'ws://simplex.test',
+    socket: fake.factory,
+    requestTimeoutMs: 10,
+  });
+  fake.sockets[0].handlers.open();
+  await assert.rejects(
+    client.request('/user'),
+    (error) => error instanceof SimplexError && error.reason === 'timeout',
+  );
+  assert.doesNotThrow(() => fake.reply(0, 0, { type: 'activeUser' }));
+  client.close();
+});
+
+test('simplex client buffers events until a subscriber arrives', () => {
+  const fake = fakeSimplexSockets();
+  const client = createSimplexClient({ url: 'ws://simplex.test', socket: fake.factory });
+  fake.sockets[0].handlers.open();
+  for (const type of ['contactConnecting', 'newChatItems', 'contactConnected'])
+    fake.sockets[0].handlers.message(JSON.stringify({ resp: { type } }));
+  fake.sockets[0].handlers.message('not json');
+  fake.sockets[0].handlers.message(JSON.stringify({ resp: {} }));
+  const received: string[] = [];
+  client.subscribe((event) => received.push(event.type));
+  assert.deepEqual(received, ['contactConnecting', 'newChatItems', 'contactConnected']);
+  fake.sockets[0].handlers.message(JSON.stringify({ resp: { type: 'chatItemReaction' } }));
+  assert.deepEqual(received.at(-1), 'chatItemReaction');
+  client.close();
+});
+
+test('simplex client reconnects and rejects pending requests when the socket closes', async () => {
+  const fake = fakeSimplexSockets();
+  const client = createSimplexClient({
+    url: 'ws://simplex.test',
+    socket: fake.factory,
+    retryDelaysMs: [0],
+  });
+  let changes = 0;
+  client.onStatus(() => changes++);
+  fake.sockets[0].handlers.open();
+  assert.equal(client.connected, true);
+  const pending = client.request('/user');
+  fake.sockets[0].handlers.close();
+  await assert.rejects(
+    pending,
+    (error) => error instanceof SimplexError && error.reason === 'closed',
+  );
+  assert.equal(client.connected, false);
+  assert.ok(client.error);
+  await assert.rejects(
+    client.request('/user'),
+    (error) => error instanceof SimplexError && error.reason === 'unreachable',
+  );
+  await sleep(5);
+  assert.equal(fake.sockets.length, 2);
+  fake.sockets[1].handlers.open();
+  assert.equal(client.connected, true);
+  assert.equal(client.error, undefined);
+  assert.ok(changes >= 3);
+  client.close();
+  assert.equal(fake.sockets[1].closed, true);
+});
+
+test('simplex client errors never include the command', async () => {
+  const command = `/_send @7 json ${JSON.stringify([{ msgContent: { type: 'text', text: 'private-text' } }])}`;
+  const fake = fakeSimplexSockets();
+  const client = createSimplexClient({
+    url: 'ws://simplex.test',
+    socket: fake.factory,
+    requestTimeoutMs: 10,
+    retryDelaysMs: [0],
+  });
+  fake.sockets[0].handlers.open();
+  const messages: string[] = [];
+  const failed = client.request(command).catch((error: Error) => messages.push(error.message));
+  fake.reply(0, 0, {
+    type: 'chatCmdError',
+    chatError: {
+      type: 'error',
+      errorType: {
+        type: 'contactNotReady',
+        contact: { contactId: 7, localDisplayName: 'Private Name' },
+      },
+    },
+  });
+  await failed;
+  await client.request(command).catch((error: Error) => messages.push(error.message));
+  const closing = client.request(command).catch((error: Error) => messages.push(error.message));
+  fake.sockets[0].handlers.close();
+  await closing;
+  await client.request(command).catch((error: Error) => messages.push(error.message));
+  assert.equal(messages.length, 4);
+  assert.match(messages[0], /contactNotReady/);
+  for (const message of messages)
+    for (const secret of ['private-text', '@7', 'Private Name', 'simplex.test'])
+      assert.ok(!message.includes(secret), `${message} contains ${secret}`);
+  client.close();
+});
