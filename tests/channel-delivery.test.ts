@@ -13,6 +13,7 @@ import type { ChannelProvider } from '../src/shared/contracts.ts';
 import type {
   ChannelPairingRequest,
   InboundMessage,
+  InboundReaction,
   MessagingTransport,
 } from '../src/ports/messaging.ts';
 import { MessagingConnectionError } from '../src/ports/messaging.ts';
@@ -31,8 +32,11 @@ import type { LiveWork } from '../src/server/activity.ts';
 import {
   createSimplexClient,
   SimplexError,
+  type SimplexClient,
+  type SimplexEvent,
   type SimplexSocketFactory,
 } from '../src/providers/simplex/client.ts';
+import { createSimplexTransport, type SimplexDrop } from '../src/providers/simplex/transport.ts';
 
 const token = '987:fixture-never-live';
 
@@ -5156,4 +5160,340 @@ test('simplex client errors never include the command', async () => {
     for (const secret of ['private-text', '@7', 'Private Name', 'simplex.test'])
       assert.ok(!message.includes(secret), `${message} contains ${secret}`);
   client.close();
+});
+
+function fakeSimplexClient(options: { unread?: unknown[] } = {}) {
+  const commands: string[] = [];
+  const statusListeners = new Set<() => void>();
+  let listener: ((event: SimplexEvent) => void) | undefined;
+  let connected = true;
+  let error: string | undefined;
+  let sent = 100;
+  let failNext: string | undefined;
+  const client: SimplexClient = {
+    get connected() {
+      return connected;
+    },
+    get error() {
+      return error;
+    },
+    async request(cmd) {
+      commands.push(cmd);
+      if (failNext && cmd.startsWith(failNext)) {
+        failNext = undefined;
+        throw new SimplexError('command_failed', 'The SimpleX command failed (error).');
+      }
+      if (cmd === '/user') return { type: 'activeUser', user: { userId: 1 } };
+      if (cmd.startsWith('/_get chat'))
+        return { type: 'apiChat', chat: { chatItems: options.unread ?? [] } };
+      if (cmd.startsWith('/_send'))
+        return { type: 'newChatItems', chatItems: [{ chatItem: { meta: { itemId: ++sent } } }] };
+      if (cmd.startsWith('/_reaction')) return { type: 'chatItemReaction' };
+      return { type: 'ok' };
+    },
+    subscribe(next) {
+      listener = next;
+      return () => {
+        listener = undefined;
+      };
+    },
+    onStatus(next) {
+      statusListeners.add(next);
+      return () => statusListeners.delete(next);
+    },
+    close() {},
+  };
+  return {
+    client,
+    commands,
+    emit: (event: SimplexEvent) => listener?.(event),
+    status(next: boolean, reason?: string) {
+      connected = next;
+      error = reason;
+      for (const notify of statusListeners) notify();
+    },
+    fail(prefix: string) {
+      failNext = prefix;
+    },
+  };
+}
+
+function simplexItem(
+  contactId: number,
+  itemId: number,
+  content: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+  chat: Record<string, unknown> = { type: 'direct', contact: { contactId } },
+) {
+  return {
+    chatInfo: chat,
+    chatItem: {
+      chatDir: { type: chat.type === 'group' ? 'groupRcv' : 'directRcv' },
+      meta: { itemId, itemTs: '2026-12-04T10:00:00Z', itemStatus: { type: 'rcvNew' } },
+      content,
+      ...extra,
+    },
+  };
+}
+const simplexText = (text: string) => ({
+  type: 'rcvMsgContent',
+  msgContent: { type: 'text', text },
+});
+
+async function drainSimplex(transport: ReturnType<typeof createSimplexTransport>) {
+  const messages: InboundMessage[] = [];
+  const pairings: ChannelPairingRequest[] = [];
+  const reactions: InboundReaction[] = [];
+  await transport.poll!(
+    async (message) => {
+      messages.push({ ...message });
+    },
+    async (request) => {
+      pairings.push({ ...request });
+    },
+    async (reaction) => {
+      reactions.push({ ...reaction });
+    },
+  );
+  return { messages, pairings, reactions };
+}
+
+test("simplex passes only the paired owner's text messages", async () => {
+  const fake = fakeSimplexClient();
+  const drops: SimplexDrop[] = [];
+  const transport = createSimplexTransport({
+    client: fake.client,
+    owner: '7',
+    onDrop: (drop) => drops.push(drop),
+  });
+  fake.emit({
+    type: 'newChatItems',
+    chatItems: [
+      simplexItem(7, 10, simplexText('hello'), { quotedItem: { itemId: 9 } }),
+      simplexItem(8, 11, simplexText('not the owner')),
+      simplexItem(
+        7,
+        12,
+        simplexText('group text'),
+        {},
+        { type: 'group', groupInfo: { groupId: 1 } },
+      ),
+      simplexItem(
+        7,
+        13,
+        { type: 'rcvMsgContent', msgContent: { type: 'file', text: '' } },
+        {
+          file: { fileId: 1 },
+        },
+      ),
+      simplexItem(7, 14, { type: 'rcvChatFeature' }),
+    ],
+  });
+  const { messages } = await drainSimplex(transport);
+  assert.deepEqual(messages, [
+    {
+      channelId: 'simplex',
+      accountId: '1',
+      senderId: '7',
+      messageId: '10',
+      threadId: '7',
+      text: 'hello',
+      replyToMessageId: '9',
+      sentAt: new Date('2026-12-04T10:00:00Z'),
+    },
+  ]);
+  assert.deepEqual(
+    drops.map(({ reason }) => reason),
+    ['other_contact', 'group', 'attachment'],
+  );
+  assert.deepEqual(transport.channels[0].allowedSenderIds, ['7']);
+  assert.equal(transport.channels[0].supportsAttachments, false);
+  await transport.close();
+});
+
+test('simplex drops carry only a bounded reason', async () => {
+  const fake = fakeSimplexClient();
+  const drops: SimplexDrop[] = [];
+  const transport = createSimplexTransport({
+    client: fake.client,
+    owner: '7',
+    onDrop: (drop) => drops.push(drop),
+  });
+  fake.emit({
+    type: 'newChatItems',
+    chatItems: [
+      simplexItem(
+        8,
+        20,
+        simplexText('secret words'),
+        {},
+        {
+          type: 'direct',
+          contact: { contactId: 8, localDisplayName: 'Private Person' },
+        },
+      ),
+      simplexItem(7, 21, {
+        type: 'rcvMsgContent',
+        msgContent: { type: 'chat', text: 'secret words' },
+      }),
+    ],
+  });
+  await drainSimplex(transport);
+  assert.equal(drops.length, 2);
+  for (const drop of drops) {
+    assert.deepEqual(Object.keys(drop), ['reason']);
+    for (const secret of ['secret words', 'Private Person', '"8"', '20'])
+      assert.ok(!JSON.stringify(drop).includes(secret));
+  }
+  await transport.close();
+});
+
+test('simplex turns the invitation contact into a pairing request', async () => {
+  const fake = fakeSimplexClient();
+  const transport = createSimplexTransport({ client: fake.client, onDrop: () => {} });
+  fake.emit({
+    type: 'contactConnected',
+    contact: {
+      contactId: 7,
+      localDisplayName: 'Sam',
+      profile: { displayName: 'Sam Synthetic' },
+      activeConn: { connId: 3, agentConnId: 'AGENT-CONN-SYNTHETIC' },
+    },
+  });
+  const { pairings } = await drainSimplex(transport);
+  assert.equal(pairings.length, 1);
+  assert.deepEqual(
+    { ...pairings[0], sentAt: undefined },
+    {
+      channelId: 'simplex',
+      accountId: '1',
+      senderId: '7',
+      senderName: 'Sam Synthetic',
+      messageId: 'connected:7',
+      threadId: '7',
+      code: 'AGENT-CONN-SYNTHETIC',
+      sentAt: undefined,
+    },
+  );
+  transport.link!(pairings[0]);
+  assert.deepEqual(transport.channels[0].allowedSenderIds, ['7']);
+  await transport.close();
+});
+
+test('simplex posts only to the paired owner, in order', async () => {
+  const fake = fakeSimplexClient();
+  const transport = createSimplexTransport({ client: fake.client, owner: '7', onDrop: () => {} });
+  await drainSimplex(transport);
+  await assert.rejects(
+    transport.post({ channelId: 'simplex', accountId: '1', threadId: '8', text: 'hello' }),
+    /The SimpleX target is unavailable\./,
+  );
+  assert.equal(fake.commands.filter((cmd) => cmd.startsWith('/_send')).length, 0);
+  const long = `${'a'.repeat(4000)}\n\n${'b'.repeat(4000)}\n\n${'c'.repeat(100)}`;
+  const sent = await transport.post({
+    channelId: 'simplex',
+    accountId: '1',
+    threadId: '7',
+    text: long,
+    replyToMessageId: '9',
+  });
+  const sends = fake.commands
+    .filter((cmd) => cmd.startsWith('/_send @7 json '))
+    .map((cmd) => JSON.parse(cmd.slice('/_send @7 json '.length)) as Array<Record<string, any>>);
+  assert.equal(sends.length, 3);
+  assert.deepEqual(
+    sends.map((parts) => parts[0].msgContent.text[0]),
+    ['a', 'b', 'c'],
+  );
+  assert.equal(sends[0][0].quotedItemId, 9);
+  assert.equal(sends[1][0].quotedItemId, undefined);
+  assert.deepEqual(sent, { id: '101', ids: ['101', '102', '103'] });
+  await transport.close();
+});
+
+test('simplex catches up unread owner messages after reconnecting', async () => {
+  const fake = fakeSimplexClient({
+    unread: [
+      simplexItem(7, 2, { type: 'rcvChatFeature' }).chatItem,
+      simplexItem(7, 11, simplexText('one')).chatItem,
+      simplexItem(7, 12, simplexText('two')).chatItem,
+      {
+        ...simplexItem(7, 13, simplexText('read')).chatItem,
+        meta: { itemId: 13, itemTs: '2026-12-04T10:00:00Z', itemStatus: { type: 'rcvRead' } },
+      },
+    ],
+  });
+  const transport = createSimplexTransport({ client: fake.client, owner: '7', onDrop: () => {} });
+  fake.emit({ type: 'newChatItems', chatItems: [simplexItem(7, 12, simplexText('two'))] });
+  const first = await drainSimplex(transport);
+  assert.deepEqual(
+    first.messages.map((message) => message.messageId),
+    ['11', '12'],
+  );
+  fake.status(false, 'The SimpleX service closed the connection.');
+  fake.status(true);
+  const second = await drainSimplex(transport);
+  assert.deepEqual(second.messages, []);
+  assert.ok(fake.commands.filter((cmd) => cmd.startsWith('/_get chat @7')).length >= 2);
+  await transport.close();
+});
+
+test('simplex marks a message read only after Nod accepted it', async () => {
+  const fake = fakeSimplexClient();
+  const transport = createSimplexTransport({ client: fake.client, owner: '7', onDrop: () => {} });
+  fake.emit({ type: 'newChatItems', chatItems: [simplexItem(7, 11, simplexText('one'))] });
+  await assert.rejects(
+    transport.poll!(async () => {
+      throw new Error('accept failed');
+    }),
+    /accept failed/,
+  );
+  assert.equal(
+    fake.commands.some((cmd) => cmd.startsWith('/_read')),
+    false,
+  );
+  const { messages } = await drainSimplex(transport);
+  assert.deepEqual(
+    messages.map((message) => message.messageId),
+    ['11'],
+  );
+  assert.ok(fake.commands.includes('/_read chat items @7 11'));
+  await transport.close();
+});
+
+test('simplex owner removal stops delivery with a pairing error', async () => {
+  const fake = fakeSimplexClient();
+  const transport = createSimplexTransport({ client: fake.client, owner: '7', onDrop: () => {} });
+  await drainSimplex(transport);
+  fake.emit({
+    type: 'contactDeletedByContact',
+    contact: { contactId: 7, contactStatus: 'deleted' },
+  });
+  await drainSimplex(transport);
+  assert.equal(
+    transport.channels[0].error,
+    'The SimpleX contact was removed. Pair again from Channels.',
+  );
+  assert.deepEqual(transport.channels[0].allowedSenderIds, []);
+  await assert.rejects(
+    transport.post({ channelId: 'simplex', accountId: '1', threadId: '7', text: 'hello' }),
+    /The SimpleX contact was removed\. Pair again from Channels\./,
+  );
+  await transport.close();
+});
+
+test('simplex channel reports the service state', async () => {
+  const fake = fakeSimplexClient();
+  const transport = createSimplexTransport({ client: fake.client, owner: '7', onDrop: () => {} });
+  await drainSimplex(transport);
+  assert.equal(transport.channels[0].available, true);
+  assert.equal(transport.channels[0].accountId, '1');
+  fake.status(false, 'The SimpleX service could not be reached.');
+  assert.equal(transport.channels[0].available, false);
+  assert.equal(transport.channels[0].error, 'The SimpleX service could not be reached.');
+  fake.status(true);
+  await drainSimplex(transport);
+  assert.equal(transport.channels[0].available, true);
+  assert.equal(transport.channels[0].error, undefined);
+  await transport.close();
 });
