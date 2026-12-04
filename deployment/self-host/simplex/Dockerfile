@@ -18,6 +18,7 @@ RUN apt-get update -o Acquire::Retries=3 && apt-get install -o Acquire::Retries=
   && mkdir /data && chown 1000:1000 /data
 COPY --from=download /simplex-chat /usr/local/bin/simplex-chat
 COPY --chmod=755 simplex/entrypoint.sh /usr/local/bin/simplex-entrypoint
+COPY --chmod=755 simplex/relay.sh /usr/local/bin/simplex-relay
 ENV HOME=/data
 USER 1000:1000
 WORKDIR /data
