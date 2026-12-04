@@ -5760,3 +5760,19 @@ test('simplex treats a contact that is not ready as removed', async () => {
   );
   await transport.close();
 });
+
+test('simplex waits for the bot account before handing messages to Nod', async () => {
+  const fake = fakeSimplexClient();
+  fake.status(false, 'The SimpleX service could not be reached.');
+  const transport = createSimplexTransport({ client: fake.client, owner: '7', onDrop: () => {} });
+  fake.emit({ type: 'newChatItems', chatItems: [simplexItem(7, 11, simplexText('early'))] });
+  const before = await drainSimplex(transport);
+  assert.deepEqual(before.messages, []);
+  fake.status(true);
+  const after = await drainSimplex(transport);
+  assert.deepEqual(
+    after.messages.map(({ accountId, messageId }) => ({ accountId, messageId })),
+    [{ accountId: '1', messageId: '11' }],
+  );
+  await transport.close();
+});

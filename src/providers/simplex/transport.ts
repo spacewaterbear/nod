@@ -277,6 +277,7 @@ export function createSimplexTransport(options: {
     },
     async poll(accept, pair, react) {
       if (!userId || syncing) await sync();
+      if (!userId) return;
       while (pairings.length) {
         await pair?.(pairings[0]);
         pairings.shift();
