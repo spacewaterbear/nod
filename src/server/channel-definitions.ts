@@ -12,9 +12,10 @@ import type {
   ChannelProvider,
   ChannelSetupSummary,
 } from '../shared/contracts.ts';
-import type { ChannelConnectionObservation } from './channel-settings.ts';
 
 export const linkedModes = new Set(['linked', 'bot', 'self-chat']);
+export type ChannelObservationState =
+  'disabled' | 'setup_pending' | 'connected' | 'configured_unverified';
 
 export type PairingContext = {
   verifier: ChannelSetupVerifier;
@@ -25,7 +26,7 @@ type ChannelDefinition = {
   defaultMode: string;
   modes: readonly string[];
   managedReady(values: Record<string, string>): boolean;
-  state(channel: ChannelSetupSummary): ChannelConnectionObservation['state'];
+  state(channel: ChannelSetupSummary): ChannelObservationState;
   pairing: {
     sender: z.ZodType;
     ownerFields: readonly string[];

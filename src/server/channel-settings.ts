@@ -18,12 +18,17 @@ import {
 } from '../shared/contracts.ts';
 import type { CredentialKeyStore } from '../ports/key-store.ts';
 import type { ChannelPairingRequest } from '../ports/messaging.ts';
-import { channelDefinitions, linkedModes, type PairingContext } from './channel-definitions.ts';
+import {
+  channelDefinitions,
+  linkedModes,
+  type ChannelObservationState,
+  type PairingContext,
+} from './channel-definitions.ts';
 
 const providerSchema = z.enum(channelProviders);
 export type ChannelConnectionObservation = {
   channel: ChannelProvider;
-  state: 'disabled' | 'setup_pending' | 'connected' | 'configured_unverified';
+  state: ChannelObservationState;
 };
 
 export function channelConnectionObservations(
