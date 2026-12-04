@@ -12,6 +12,7 @@ export class SimplexError extends Error {
   constructor(
     readonly reason: 'unreachable' | 'timeout' | 'closed' | 'command_failed',
     message: string,
+    readonly detail?: string,
   ) {
     super(message);
   }
@@ -63,6 +64,7 @@ function commandFailure(resp: SimplexEvent) {
   return new SimplexError(
     'command_failed',
     `The SimpleX command failed${reason ? ` (${reason})` : ''}.`,
+    reason || undefined,
   );
 }
 

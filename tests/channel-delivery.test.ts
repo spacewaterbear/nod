@@ -5233,7 +5233,7 @@ test('simplex client errors never include the command', async () => {
   client.close();
 });
 
-function fakeSimplexClient(options: { unread?: unknown[] } = {}) {
+function fakeSimplexClient(options: { unread?: unknown[]; contactStatus?: string } = {}) {
   const commands: string[] = [];
   const statusListeners = new Set<() => void>();
   let listener: ((event: SimplexEvent) => void) | undefined;
@@ -5241,6 +5241,7 @@ function fakeSimplexClient(options: { unread?: unknown[] } = {}) {
   let error: string | undefined;
   let sent = 100;
   let failNext: string | undefined;
+  let failDetail: string | undefined;
   const client: SimplexClient = {
     get connected() {
       return connected;
@@ -5252,7 +5253,7 @@ function fakeSimplexClient(options: { unread?: unknown[] } = {}) {
       commands.push(cmd);
       if (failNext && cmd.startsWith(failNext)) {
         failNext = undefined;
-        throw new SimplexError('command_failed', 'The SimpleX command failed (error).');
+        throw new SimplexError('command_failed', 'The SimpleX command failed (error).', failDetail);
       }
       if (cmd === '/user')
         return { type: 'activeUser', user: { userId: 1, profile: { displayName: 'Nod' } } };
@@ -5266,7 +5267,16 @@ function fakeSimplexClient(options: { unread?: unknown[] } = {}) {
           connection: { pccConnId: 3, pccAgentConnId: 'AGENT-CONN-SYNTHETIC' },
         };
       if (cmd.startsWith('/_get chat'))
-        return { type: 'apiChat', chat: { chatItems: options.unread ?? [] } };
+        return {
+          type: 'apiChat',
+          chat: {
+            chatInfo: {
+              type: 'direct',
+              contact: { contactId: 7, contactStatus: options.contactStatus ?? 'active' },
+            },
+            chatItems: options.unread ?? [],
+          },
+        };
       if (cmd.startsWith('/_send'))
         return { type: 'newChatItems', chatItems: [{ chatItem: { meta: { itemId: ++sent } } }] };
       if (cmd.startsWith('/_reaction')) return { type: 'chatItemReaction' };
@@ -5293,8 +5303,9 @@ function fakeSimplexClient(options: { unread?: unknown[] } = {}) {
       error = reason;
       for (const notify of statusListeners) notify();
     },
-    fail(prefix: string) {
+    fail(prefix: string, detail?: string) {
       failNext = prefix;
+      failDetail = detail;
     },
   };
 }
@@ -5715,5 +5726,37 @@ test('simplex keeps its owner contact when another channel unlinks', async () =>
     false,
   );
   assert.deepEqual(transport.channels[0].allowedSenderIds, ['7']);
+  await transport.close();
+});
+
+test('simplex remembers a removed owner contact after a restart', async () => {
+  const fake = fakeSimplexClient({ contactStatus: 'deleted' });
+  const transport = createSimplexTransport({ client: fake.client, owner: '7', onDrop: () => {} });
+  await drainSimplex(transport);
+  assert.equal(
+    transport.channels[0].error,
+    'The SimpleX contact was removed. Pair again from Channels.',
+  );
+  assert.deepEqual(transport.channels[0].allowedSenderIds, []);
+  await assert.rejects(
+    transport.post({ channelId: 'simplex', accountId: '1', threadId: '7', text: 'hello' }),
+    /The SimpleX contact was removed\./,
+  );
+  await transport.close();
+});
+
+test('simplex treats a contact that is not ready as removed', async () => {
+  const fake = fakeSimplexClient();
+  const transport = createSimplexTransport({ client: fake.client, owner: '7', onDrop: () => {} });
+  await drainSimplex(transport);
+  fake.fail('/_send', 'error/contactNotReady');
+  await assert.rejects(
+    transport.post({ channelId: 'simplex', accountId: '1', threadId: '7', text: 'hello' }),
+    /The SimpleX contact was removed\. Pair again from Channels\./,
+  );
+  assert.equal(
+    transport.channels[0].error,
+    'The SimpleX contact was removed. Pair again from Channels.',
+  );
   await transport.close();
 });

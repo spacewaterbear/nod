@@ -8,7 +8,7 @@ import type {
   MessagingTransport,
 } from '../../ports/messaging.ts';
 import { whatsappText } from '../chat-sdk/format.ts';
-import type { SimplexClient, SimplexEvent } from './client.ts';
+import { SimplexError, type SimplexClient, type SimplexEvent } from './client.ts';
 
 export type SimplexDrop = { reason: 'other_contact' | 'group' | 'attachment' | 'unsupported' };
 
@@ -61,7 +61,14 @@ const reactionEvent = z.looseObject({
 });
 const userResponse = z.looseObject({ user: z.looseObject({ userId: id }) });
 const chatResponse = z.looseObject({
-  chat: z.looseObject({ chatItems: z.array(chatItem) }),
+  chat: z.looseObject({
+    chatInfo: z
+      .looseObject({
+        contact: z.looseObject({ contactStatus: z.string().optional() }).optional(),
+      })
+      .optional(),
+    chatItems: z.array(chatItem),
+  }),
 });
 const sentResponse = z.looseObject({
   chatItems: z.array(
@@ -197,9 +204,11 @@ export function createSimplexTransport(options: {
     for (const reaction of reactions) reaction.accountId = userId;
     if (owner && !removed) {
       const chat = chatResponse.parse(await client.request(`/_get chat @${owner} count=50`));
-      for (const item of [...chat.chat.chatItems].sort((a, b) => a.meta.itemId - b.meta.itemId))
-        if (item.meta.itemStatus?.type === 'rcvNew')
-          received(item, { type: 'direct', contactId: Number(owner) });
+      if (chat.chat.chatInfo?.contact?.contactStatus === 'deleted') removed = true;
+      else
+        for (const item of [...chat.chat.chatItems].sort((a, b) => a.meta.itemId - b.meta.itemId))
+          if (item.meta.itemStatus?.type === 'rcvNew')
+            received(item, { type: 'direct', contactId: Number(owner) });
     }
     refresh();
     if (messages.length) wake();
@@ -223,16 +232,25 @@ export function createSimplexTransport(options: {
     return owner;
   }
   async function send(contact: string, text: string, quotedItemId?: number) {
-    const response = sentResponse.parse(
-      await client.request(
+    let reply: SimplexEvent;
+    try {
+      reply = await client.request(
         `/_send @${contact} json ${JSON.stringify([
           {
             msgContent: { type: 'text', text },
             ...(quotedItemId !== undefined ? { quotedItemId } : {}),
           },
         ])}`,
-      ),
-    );
+      );
+    } catch (error) {
+      if (error instanceof SimplexError && error.detail?.split('/').includes('contactNotReady')) {
+        removed = true;
+        refresh();
+        throw new Error(removedError);
+      }
+      throw error;
+    }
+    const response = sentResponse.parse(reply);
     return response.chatItems.map(({ chatItem: item }) => String(item.meta.itemId));
   }
 
