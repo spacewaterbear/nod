@@ -17,7 +17,7 @@ if grep -Eq '^[[:space:]]*(export[[:space:]]+)?NOD_ENV_FILE[[:space:]]*=' "$back
   echo 'Restore requires the saved .env; remove NOD_ENV_FILE from the backup configuration.' >&2
   exit 1
 fi
-if env | grep -Eq '^(NOD_AUTH_TOKEN|NOD_VAULT_KEY|NOD_POSTGRES_PASSWORD)='; then
+if env | grep -Eq '^(NOD_AUTH_TOKEN|NOD_VAULT_KEY|NOD_POSTGRES_PASSWORD|SIMPLEX_DB_KEY)='; then
   echo 'Unset shell secret overrides before restoring the saved .env.' >&2
   exit 1
 fi
@@ -30,7 +30,7 @@ if [ -n "${DATABASE_URL:-}" ] || grep -Eq '^[[:space:]]*(export[[:space:]]+)?DAT
 fi
 [ -z "$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project")" ] || { echo 'That Compose project already has containers. Choose a fresh project name.' >&2; exit 1; }
 [ -z "$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")" ] || { echo 'That Compose project already has volumes. Choose a fresh project name.' >&2; exit 1; }
-for volume in server-data workspace-data workspace-tools browser-data postgres-data https-data https-config; do
+for volume in server-data workspace-data workspace-tools browser-data postgres-data https-data https-config simplex-data; do
   if docker volume inspect "${project}_$volume" >/dev/null 2>&1; then
     echo 'That Compose project already has volumes. Choose a fresh project name.' >&2
     exit 1
@@ -50,6 +50,8 @@ if ! docker compose --file compose.yaml --env-file .env config --quiet; then
   rm .env
   exit 1
 fi
+simplex=
+[ ! -f "$backup/simplex-data.tar.gz" ] || simplex=simplex-data
 cleanup() {
   result=$?
   trap - EXIT HUP INT TERM
@@ -60,6 +62,7 @@ cleanup() {
     printf '%s\n' 'Restored into a new project. Review .env before starting Nod.' \
       'Start with: docker compose --file compose.yaml --env-file .env up -d --build --wait' \
       'For public HTTPS: docker compose --file compose.yaml --env-file .env --profile https up -d --build --wait'
+    [ -z "$simplex" ] || echo 'SimpleX data was restored. Start it with --profile simplex, or keep COMPOSE_PROFILES=simplex in .env.'
   fi
   exit "$result"
 }
@@ -67,7 +70,7 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-for volume in server-data workspace-data workspace-tools browser-data; do
+for volume in server-data workspace-data workspace-tools browser-data $simplex; do
   docker volume create --label "com.docker.compose.project=$project" \
     --label "com.docker.compose.volume=$volume" "${project}_$volume" >/dev/null
   docker run --rm --interactive --network none --read-only --cap-drop ALL \

@@ -3,7 +3,7 @@ set -eu
 set -C
 cd "$(dirname "$0")"
 umask 077
-if env | grep -Eq '^(NOD_AUTH_TOKEN|NOD_VAULT_KEY|NOD_POSTGRES_PASSWORD)='; then
+if env | grep -Eq '^(NOD_AUTH_TOKEN|NOD_VAULT_KEY|NOD_POSTGRES_PASSWORD|SIMPLEX_DB_KEY)='; then
   echo 'Keep server secrets in .env and unset shell overrides before running setup or Compose.' >&2
   exit 1
 fi
@@ -19,6 +19,15 @@ if [ -L .env ] || { [ -e .env ] && [ ! -f .env ]; }; then
 fi
 if [ -e .env ]; then
   echo 'Using the existing .env. Its keys and data are unchanged.'
+  if ! grep -q '^SIMPLEX_DB_KEY=.' .env; then
+    rm -f .env.simplex
+    {
+      grep -v '^SIMPLEX_DB_KEY=' .env || true
+      printf 'SIMPLEX_DB_KEY=%s\n' "$(openssl rand -hex 32)"
+    } > .env.simplex
+    mv .env.simplex .env
+    echo 'Added SIMPLEX_DB_KEY for the optional SimpleX service.'
+  fi
 else
   project=${COMPOSE_PROJECT_NAME:-nod-$(openssl rand -hex 8)}
   case "$project" in ''|*[!a-z0-9_-]*|[-_]*) echo 'COMPOSE_PROJECT_NAME must begin with a lowercase letter or digit and contain only lowercase letters, digits, hyphens or underscores.' >&2; exit 1 ;; esac
@@ -29,13 +38,14 @@ else
     exit 1
   fi
   (
-    sed '/^COMPOSE_PROJECT_NAME=/d; /^NOD_AUTH_TOKEN=/d; /^NOD_VAULT_KEY=/d; /^NOD_POSTGRES_PASSWORD=/d' .env.example
+    sed '/^COMPOSE_PROJECT_NAME=/d; /^NOD_AUTH_TOKEN=/d; /^NOD_VAULT_KEY=/d; /^NOD_POSTGRES_PASSWORD=/d; /^SIMPLEX_DB_KEY=/d' .env.example
     printf 'COMPOSE_PROJECT_NAME=%s\n' "$project"
     printf 'NOD_AUTH_TOKEN=%s\n' "$(openssl rand -hex 32)"
     printf 'NOD_VAULT_KEY=%s\n' "$(openssl rand -base64 32)"
     printf 'NOD_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+    printf 'SIMPLEX_DB_KEY=%s\n' "$(openssl rand -hex 32)"
   ) > .env
 fi
 chmod 600 .env
 docker compose --file compose.yaml --env-file .env config --quiet
-printf '%s\n' 'Ready. Run: docker compose --file compose.yaml --env-file .env up -d --build --wait' 'Open the configured NOD_PUBLIC_URL and enter NOD_AUTH_TOKEN from .env. For a remote server, open an SSH tunnel first.' 'For HTTPS on port 443, set NOD_PUBLIC_URL and run: docker compose --file compose.yaml --env-file .env --profile https up -d --build --wait'
+printf '%s\n' 'Ready. Run: docker compose --file compose.yaml --env-file .env up -d --build --wait' 'Open the configured NOD_PUBLIC_URL and enter NOD_AUTH_TOKEN from .env. For a remote server, open an SSH tunnel first.' 'For HTTPS on port 443, set NOD_PUBLIC_URL and run: docker compose --file compose.yaml --env-file .env --profile https up -d --build --wait' 'For the SimpleX channel, add --profile simplex, or set COMPOSE_PROFILES=simplex in .env.'

@@ -22,6 +22,7 @@ services:
       DOCKER_HOST: tcp://runtime:2375
       WORKSPACE_CONTAINER: nod-workspace-${COMPOSE_PROJECT_NAME:-nod-server}
       BROWSER_CONTAINER: nod-browser-${COMPOSE_PROJECT_NAME:-nod-server}
+      SIMPLEX_URL: ws://simplex:5226
     ports:
       - '${NOD_BIND_ADDRESS:-127.0.0.1}:${PORT:-4310}:${PORT:-4310}'
     volumes:
@@ -34,7 +35,7 @@ services:
     security_opt: [no-new-privileges:true]
     pids_limit: 512
     mem_limit: ${NOD_SERVER_MEMORY:-2g}
-    networks: [backend, control, outbound]
+    networks: [backend, control, outbound, simplex]
     depends_on:
       postgres:
         condition: service_healthy
@@ -163,6 +164,33 @@ services:
       timeout: 3s
       retries: 10
 
+  simplex:
+    build:
+      context: .
+      dockerfile: simplex/Dockerfile
+    image: nod-simplex:${NOD_IMAGE_TAG:-local}
+    profiles: [simplex]
+    restart: unless-stopped
+    init: true
+    environment:
+      SIMPLEX_DB_KEY: ${SIMPLEX_DB_KEY:-}
+    volumes:
+      - simplex-data:/data
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=1777,size=64m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: ${NOD_SIMPLEX_MEMORY:-512m}
+    networks: [simplex, simplex-outbound]
+    healthcheck:
+      test: ['CMD', 'socat', '-u', 'OPEN:/dev/null', 'TCP:127.0.0.1:5226']
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
   https:
     image: caddy:2.11.7-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f
     profiles: [https]
@@ -210,6 +238,9 @@ networks:
   outbound:
   browser:
   workspace:
+  simplex:
+    internal: true
+  simplex-outbound:
 
 volumes:
   server-data:
@@ -219,3 +250,4 @@ volumes:
   browser-data:
   https-data:
   https-config:
+  simplex-data:

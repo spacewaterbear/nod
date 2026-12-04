@@ -10,7 +10,7 @@ if grep -Eq '^[[:space:]]*(export[[:space:]]+)?NOD_ENV_FILE[[:space:]]*=' .env; 
   echo 'Backup requires the installation .env; remove NOD_ENV_FILE from .env.' >&2
   exit 1
 fi
-if env | grep -Eq '^(NOD_AUTH_TOKEN|NOD_VAULT_KEY|NOD_POSTGRES_PASSWORD)='; then
+if env | grep -Eq '^(NOD_AUTH_TOKEN|NOD_VAULT_KEY|NOD_POSTGRES_PASSWORD|SIMPLEX_DB_KEY)='; then
   echo 'Keep server secrets in .env and unset shell overrides before backing up.' >&2
   exit 1
 fi
@@ -20,7 +20,7 @@ if [ -n "${DATABASE_URL:-}" ] || grep -Eq '^[[:space:]]*(export[[:space:]]+)?DAT
 fi
 if [ -f source-revision ]; then revision=$(cat source-revision); else revision=$(git -C ../.. rev-parse HEAD); fi
 [ "${#revision}" -eq 40 ] && printf '%s\n' "$revision" | grep -Eq '^[a-f0-9]{40}$' || { echo 'Invalid installation source revision.' >&2; exit 1; }
-running=$(docker compose --file compose.yaml --env-file .env ps --status running --services)
+running=$(docker compose --file compose.yaml --env-file .env --profile simplex ps --status running --services)
 printf '%s\n' "$running" | grep -Fx postgres >/dev/null || { echo 'Start the bundled PostgreSQL service before backing up.' >&2; exit 1; }
 volume_for() {
   container=$(docker compose --file compose.yaml --env-file .env ps --all --quiet "$1")
@@ -33,6 +33,12 @@ server_volume=$(volume_for server /var/lib/nod)
 workspace_volume=$(volume_for workspace /workspace)
 tools_volume=$(volume_for workspace /home/node)
 browser_volume=$(volume_for browser /data)
+simplex_container=$(docker compose --file compose.yaml --env-file .env --profile simplex ps --all --quiet simplex)
+simplex_volume=
+if [ -n "$simplex_container" ]; then
+  simplex_volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$simplex_container")
+  [ -n "$simplex_volume" ] || { echo 'Missing simplex data volume.' >&2; exit 1; }
+fi
 helper_image=node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
 docker image inspect "$helper_image" >/dev/null 2>&1 || docker pull "$helper_image" >/dev/null
 backup=$1
@@ -42,9 +48,9 @@ cleanup() {
   result=$?
   trap - EXIT HUP INT TERM
   if [ "$stopped" = true ]; then
-    for service in browser workspace server; do
+    for service in simplex browser workspace server; do
       if printf '%s\n' "$running" | grep -Fx "$service" >/dev/null; then
-        docker compose --file compose.yaml --env-file .env start "$service" >/dev/null || result=1
+        docker compose --file compose.yaml --env-file .env --profile simplex start "$service" >/dev/null || result=1
       fi
     done
   fi
@@ -61,7 +67,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 stopped=true
-docker compose --file compose.yaml --env-file .env stop server browser workspace >/dev/null
+docker compose --file compose.yaml --env-file .env --profile simplex stop server browser workspace simplex >/dev/null
 cp .env "$backup/.env"
 printf '%s\n' "$revision" > "$backup/source-commit"
 docker compose --file compose.yaml --env-file .env exec -T postgres pg_dump -U nod -d nod --format=custom > "$backup/postgres.dump"
@@ -74,4 +80,5 @@ archive_volume "$server_volume" server-data
 archive_volume "$workspace_volume" workspace-data
 archive_volume "$tools_volume" workspace-tools
 archive_volume "$browser_volume" browser-data
+[ -z "$simplex_volume" ] || archive_volume "$simplex_volume" simplex-data
 printf 'nod-self-host-backup-v1\n' > "$backup/complete"
