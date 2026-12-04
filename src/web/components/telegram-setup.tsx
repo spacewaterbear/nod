@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, ExternalLink, LoaderCircle } from './icons';
 import { QRCodeSVG } from 'qrcode.react';
 import type { ChannelSetupSummary } from '../../shared/contracts';
-import { telegramState } from '../hooks/use-channel-settings';
+import { telegramState } from '../lib/channel-info';
 import { Button, Field, Input, Notice } from './ui';
 
 export function TelegramLink({

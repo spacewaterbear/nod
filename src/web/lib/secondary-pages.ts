@@ -1,4 +1,4 @@
-import type { ChannelProvider, ChannelSetupSummary, Connection } from '../../shared/contracts';
+import type { ChannelSetupSummary, Connection } from '../../shared/contracts';
 import { integrationMetadata } from '../../shared/integrations';
 
 export function connectionGroups(connections: Connection[], catalog: Connection[] = []) {
@@ -114,26 +114,4 @@ export type ChannelSettings = { ready: boolean; channels: ChannelSetupSummary[] 
 
 export function telegramBotUrl(handle?: string) {
   return handle && /^@[A-Za-z0-9_]+$/.test(handle) ? `https://t.me/${handle.slice(1)}` : null;
-}
-
-export function channelSetupBody(
-  provider: ChannelProvider,
-  fields: Record<string, string>,
-  policyConfirmed: boolean,
-) {
-  const webhookUrl = fields.webhookUrl?.trim() || undefined;
-  if (provider === 'telegram')
-    return {
-      botToken: fields.botToken?.trim(),
-      webhookUrl,
-    };
-  return {
-    accessToken: fields.accessToken?.trim(),
-    appSecret: fields.appSecret?.trim(),
-    phoneNumberId: fields.phoneNumberId?.trim(),
-    allowedNumber: fields.allowedNumber?.trim(),
-    verifyToken: fields.verifyToken?.trim(),
-    webhookUrl,
-    policyConfirmed,
-  };
 }
