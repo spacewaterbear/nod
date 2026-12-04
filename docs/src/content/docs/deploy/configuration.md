@@ -156,6 +156,23 @@ For QR setup, use **Channels** to scan the code. The `linked` mode does not use 
 
 The smallest Telegram configuration needs `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ALLOWED_USER_ID`; it uses polling.
 
+### SimpleX
+
+SimpleX is set up in **Channels** only. These variables point Nod at the SimpleX service. They don't make the channel server-managed.
+
+| Variable      | What it does                                                                                                            | Default                       |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `SIMPLEX_URL` | WebSocket address of the SimpleX CLI API, starting with `ws://` or `wss://`. The Docker stack sets `ws://simplex:5226`. | Unset; SimpleX is unavailable |
+
+For a source install, run the SimpleX CLI yourself with a folder used only by Nod, then start Nod with `SIMPLEX_URL`:
+
+```sh title="Terminal"
+simplex-chat -p 5225 -d ~/.local/share/nod-simplex/bot --create-bot-display-name Nod
+SIMPLEX_URL=ws://127.0.0.1:5225 pnpm run dev
+```
+
+Don't use your personal SimpleX profile, such as `~/.simplex`. Nod would receive the events of your personal chats. The CLI API has no authentication, so keep it on `127.0.0.1`.
+
 ### Telegram webhooks
 
 Set `TELEGRAM_MODE=webhook` and `TELEGRAM_WEBHOOK_SECRET_TOKEN`, then [apply the configuration](#apply-configuration-changes). Register the webhook using Telegram's [setWebhook method](https://core.telegram.org/bots/api#setwebhook) with these fields:
@@ -250,14 +267,16 @@ Local audio has a five-minute limit. A short passage can also exceed a local voi
 
 These values belong in `deployment/self-host/.env` and control Compose. They are separate from the application settings above.
 
-| Variable               | What it does                                                                                                                             | Default                                                |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `COMPOSE_PROJECT_NAME` | Names this installation's containers and volumes. Changing it selects different data; use the restore procedure to move an installation. | Generated once by `setup.sh`; existing values are kept |
-| `NOD_BIND_ADDRESS`     | Host interface for the backend port. Keep loopback when using Caddy or another local proxy.                                              | `127.0.0.1`                                            |
-| `NOD_IMAGE_TAG`        | Tag assigned to the images built from your checked-out source. It does not download a published release.                                 | `local`                                                |
-| `NOD_SERVER_MEMORY`    | Server container's memory limit.                                                                                                         | `2g`                                                   |
-| `NOD_BROWSER_MEMORY`   | Browser container's memory limit.                                                                                                        | `3g`                                                   |
-| `NOD_WORKSPACE_MEMORY` | Workspace container's memory limit.                                                                                                      | `2g`                                                   |
+| Variable               | What it does                                                                                                                                    | Default                                                |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `COMPOSE_PROJECT_NAME` | Names this installation's containers and volumes. Changing it selects different data; use the restore procedure to move an installation.        | Generated once by `setup.sh`; existing values are kept |
+| `NOD_BIND_ADDRESS`     | Host interface for the backend port. Keep loopback when using Caddy or another local proxy.                                                     | `127.0.0.1`                                            |
+| `NOD_IMAGE_TAG`        | Tag assigned to the images built from your checked-out source. It does not download a published release.                                        | `local`                                                |
+| `NOD_SERVER_MEMORY`    | Server container's memory limit.                                                                                                                | `2g`                                                   |
+| `NOD_BROWSER_MEMORY`   | Browser container's memory limit.                                                                                                               | `3g`                                                   |
+| `NOD_WORKSPACE_MEMORY` | Workspace container's memory limit.                                                                                                             | `2g`                                                   |
+| `NOD_SIMPLEX_MEMORY`   | Memory limit of the optional `simplex` container.                                                                                               | `512m`                                                 |
+| `SIMPLEX_DB_KEY`       | Encryption key of the SimpleX database in the `simplex` container. Keep it with your backup: without it, the SimpleX bot account can't be read. | Generated once by `setup.sh`; existing values are kept |
 
 Compose sets `NOD_HOST`, `NOD_DATA_ROOT`, `WORKSPACE_CONTAINER`, `BROWSER_CONTAINER`, `NODE_ENV`, and `NOD_ENVIRONMENT` for its internal layout. These values override `.env` in the stack. Store data in the supplied volumes rather than changing container paths.
 

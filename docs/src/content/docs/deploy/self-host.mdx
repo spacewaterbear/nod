@@ -201,6 +201,30 @@ Open **Channels** in Nod and follow [Telegram and WhatsApp](/use/channels/). Lea
 
 For environment-managed channels, see the [configuration reference](/deploy/configuration/#channels).
 
+## Add the SimpleX channel
+
+SimpleX runs in an optional `simplex` container. It holds Nod's SimpleX bot account and its encrypted database. The server reaches it on a private Docker network. Nothing else reaches it.
+
+<Steps>
+
+1. Make sure `.env` has a `SIMPLEX_DB_KEY` value. On an older installation, run `sh setup.sh` again: it adds the key and keeps your other settings.
+2. Add `COMPOSE_PROFILES=simplex` to `.env`, or add `--profile simplex` to each `docker compose` command.
+3. Build and start the stack:
+
+   ```sh title="Terminal"
+   docker compose --file compose.yaml --env-file .env --profile simplex up -d --build --wait
+   ```
+
+4. Open **Channels** in Nod and connect SimpleX. See [Telegram, WhatsApp and SimpleX](/use/channels/).
+
+</Steps>
+
+The prebuilt bundle doesn't include the SimpleX image. Use a [source checkout](#build-from-source). The image downloads a pinned SimpleX CLI release and checks its SHA-256 checksum before using it. SimpleX needs outbound internet access to its relays, but no public address.
+
+:::caution[Keep the SimpleX service private]
+The SimpleX CLI API has no authentication: anyone who reaches it controls the bot. Don't publish its port or connect other containers to the `simplex` network.
+:::
+
 ## What runs on the server
 
 ```mermaid
@@ -208,6 +232,7 @@ flowchart LR
   client[Web or desktop app]:::accent --> proxy[HTTPS proxy]
   proxy --> server[Nod server]:::accent
   channels[Telegram or WhatsApp] --> server
+  simplex[SimpleX service] -- private network --> server
   server --> db[(PostgreSQL)]
   server --> runtime[Restricted Docker connection]
   runtime --> workspace[Workspace container]

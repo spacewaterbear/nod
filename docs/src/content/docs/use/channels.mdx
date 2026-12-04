@@ -1,13 +1,13 @@
 ---
-title: Telegram and WhatsApp
-description: Chat with Nod from Telegram or WhatsApp, set up each channel, and finish private steps such as sign-in and payments in the Nod app.
+title: Telegram, WhatsApp and SimpleX
+description: Chat with Nod from Telegram, WhatsApp or SimpleX, set up each channel, and finish private steps such as sign-in and payments in the Nod app.
 sidebar:
   order: 7
 ---
 
 import { Steps, TabItem, Tabs } from '@astrojs/starlight/components';
 
-You can chat with Nod from Telegram or WhatsApp. It's the same conversation, memory and tasks as in the Nod app.
+You can chat with Nod from Telegram, WhatsApp or SimpleX. It's the same conversation, memory and tasks as in the Nod app.
 
 With the desktop app's local assistant, channels reply only while Nod is on, on an awake computer with an internet connection and the channel connected. Closing the window keeps Nod on. While a channel is connected and the computer is plugged in, [Keep this computer awake when plugged in](/get-started/install-desktop/#keep-your-computer-awake) stops it from sleeping when it's left idle. Turning off Nod or sleeping the computer stops live replies. Messages sent while Nod is stopped may arrive after it restarts and reconnects, but Nod does not read old WhatsApp history. If no reply appears, send the message again.
 
@@ -15,31 +15,33 @@ With a [self-hosted server](/deploy/self-host/), channels stay connected while t
 
 If the desktop app runs Nod, quitting it stops Telegram and WhatsApp replies. The computer must stay awake. Reconnect cannot receive messages while Nod is stopped.
 
-Nod replies in the app you wrote from. Schedule results, nudges and other messages Nod starts on its own also go to the chat app you used last, Telegram or WhatsApp, if you've written from one. Pressing **Start** in Telegram, or sending the message that links another phone to WhatsApp, counts as writing from it. Everything also shows in the chat in the Nod app.
+Nod replies in the app you wrote from. Schedule results, nudges and other messages Nod starts on its own also go to the chat app you used last, Telegram, WhatsApp or SimpleX, if you've written from one. Pressing **Start** in Telegram, or sending the message that links another phone to WhatsApp, counts as writing from it. Everything also shows in the chat in the Nod app.
 
-Until you connect a channel, Nod offers one when you save a new schedule: **Telegram** or **WhatsApp** opens its setup here, and **Not now** stops the offer for good. See [Get results on your phone](/use/schedules/#get-results-on-your-phone).
+Until you connect a channel, Nod offers one when you save a new schedule: **Telegram** or **WhatsApp** opens its setup here, and **Not now** stops the offer for good. SimpleX isn't part of this offer; connect it from **Channels**. See [Get results on your phone](/use/schedules/#get-results-on-your-phone).
 
 Nod uses your conversation language for pairing notices and private-step guidance. Its model writes the message; the server adds permitted file links and keeps private sign-in and payment links out of chat apps. If an attachment cannot be read, its caption still helps set the recovery message’s language; the failed attachment does not start a task.
 
 ## Before you start
 
-|                     | Telegram                                | WhatsApp with a QR code                            |
-| ------------------- | --------------------------------------- | -------------------------------------------------- |
-| You need            | A Telegram bot, made with BotFather     | A registered WhatsApp account                      |
-| Works on a laptop   | Yes                                     | Yes                                                |
-| Who can message Nod | The Telegram account that pressed Start | Message yourself, and a phone you link with a code |
-| Files from Nod      | Images, documents, video and audio      | Images, documents, video and audio                 |
-| When Nod can write  | While Nod runs                          | While Nod runs and WhatsApp is connected           |
+|                     | Telegram                                | WhatsApp with a QR code                            | SimpleX                                                          |
+| ------------------- | --------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------- |
+| You need            | A Telegram bot, made with BotFather     | A registered WhatsApp account                      | The SimpleX app, and the SimpleX service of a self-hosted server |
+| Works on a laptop   | Yes                                     | Yes                                                | With a source install that runs the SimpleX CLI                  |
+| Who can message Nod | The Telegram account that pressed Start | Message yourself, and a phone you link with a code | The SimpleX account that scanned the invitation                  |
+| Files from Nod      | Images, documents, video and audio      | Images, documents, video and audio                 | Text only for now                                                |
+| When Nod can write  | While Nod runs                          | While Nod runs and WhatsApp is connected           | While Nod and the SimpleX service run                            |
 
 The QR connection does not need a Meta developer account, an API token, or a public callback address. It uses Baileys, an unofficial WhatsApp client, so there's a small risk of account restrictions, and a WhatsApp update can break the connection for a while. Nod only messages you. A separate bot number keeps your own chats safe. Check the WhatsApp terms before you connect.
+
+SimpleX has no phone number or user ID. Nod's SimpleX service holds its own bot account, and Nod links the SimpleX account that scans a one-time invitation. SimpleX needs the optional `simplex` service of a [self-hosted server](/deploy/self-host/#add-the-simplex-channel), or the SimpleX CLI next to a [source install](/deploy/configuration/#simplex).
 
 Replies keep their bold text, lists, links, quotes, and code. A table arrives as one short labelled list per row. On Telegram, names of `.md`, `.py`, `.sh`, `.java`, `.zip` and `.mov` files show as code, so they don't open as web links. On WhatsApp, a literal `*`, `_` or `~` pair shows as code, so it doesn't turn into formatting. A long reply arrives as several messages. If a file doesn't arrive, open Nod to get it. When the model can't write a required notice, even on a second try, that channel message stays blocked and isn't retried later.
 
 ## Set up a channel
 
-Open **Channels** in the sidebar, then select **Connect** on Telegram or WhatsApp. Nod checks your details before it saves them, and keeps them encrypted, outside the chat.
+Open **Channels** in the sidebar, then select **Connect** on Telegram, WhatsApp or SimpleX. Nod checks your details before it saves them, and keeps them encrypted, outside the chat.
 
-If Telegram or the WhatsApp Cloud API rejects setup, Nod shows the service's HTTP status and reason. If Nod can't reach the service, it says so, and names the network error when it recognizes one, such as `ECONNREFUSED` or a timeout after 15 seconds. Submitted tokens and secrets are replaced with `[redacted]`. If webhook registration fails after setup was saved, the error also states that message delivery is unconfirmed.
+If Telegram or the WhatsApp Cloud API rejects setup, Nod shows the service's HTTP status and reason. If Nod can't reach the service, it says so, and names the network error when it recognizes one, such as `ECONNREFUSED` or a timeout after 15 seconds. Submitted tokens and secrets are replaced with `[redacted]`. If Nod can't reach the SimpleX service, it says so. If webhook registration fails after setup was saved, the error also states that message delivery is unconfirmed.
 
 On a self-hosted server, leave that channel's environment variables blank or unset to use this setup. A channel configured through the environment is server-managed: edit its settings in `.env` and [apply the configuration](/deploy/configuration/#apply-configuration-changes).
 
@@ -96,6 +98,23 @@ Cloud API mode needs a [self-hosted server](/deploy/self-host/) with public HTTP
 </details>
 
 </TabItem>
+<TabItem label="SimpleX">
+
+Start the `simplex` service first. See [Add the SimpleX channel](/deploy/self-host/#add-the-simplex-channel).
+
+<Steps>
+
+1. Select **Connect SimpleX**. Nod checks that its SimpleX service answers, then shows a QR code.
+2. In the SimpleX app on your phone, scan the code, or select **Open in SimpleX** on the device that has the app. The link works for 15 minutes and only once.
+3. When SimpleX connects, the panel shows the account allowed to message Nod. Write to the **Nod** contact in SimpleX to chat.
+
+</Steps>
+
+Only the account that scanned the invitation can message Nod. Nod ignores groups and other SimpleX contacts. To use another SimpleX account, open **Manage SimpleX** and select **Link another account**. It replaces the current account. If you delete the **Nod** contact in SimpleX, Nod shows that the contact was removed: link your account again from **Channels**.
+
+SimpleX carries text only for now. Nod ignores files and voice messages you send there, and keeps the files it makes in Nod. Select **Disconnect** to stop the connection. The **Nod** contact stays in your SimpleX app until you delete it there.
+
+</TabItem>
 </Tabs>
 
 <details>
@@ -104,6 +123,8 @@ Cloud API mode needs a [self-hosted server](/deploy/self-host/) with public HTTP
 On a source install or self-hosted server, set the `TELEGRAM_*` or `WHATSAPP_*` values in [Configuration](/deploy/configuration/#channels), then [apply the configuration](/deploy/configuration/#apply-configuration-changes). Any nonempty value makes that channel server-managed. The **Channels** page cannot edit or remove its configuration, and Telegram pairing is unavailable. A managed WhatsApp QR connection still lets you scan or renew its QR code.
 
 To configure and pair the channel in the app, clear all its environment variables and apply the configuration again. This restores any configuration previously saved through **Channels**.
+
+SimpleX is set up only in **Channels**. Its environment variables only point Nod at the SimpleX service.
 
 </details>
 
@@ -114,6 +135,8 @@ In Nod chat, audio has an inline player with a waveform, play and pause, seek, e
 A sticker is a conversation message, not a request to review a file. Static and animated WebP stickers, Telegram TGS animations and WebM video stickers play inline. Animations pause outside the visible chat or when the app is hidden. The reduced-motion setting stops automatic playback. TGS playback uses a local canvas in a sandbox with no network access. Invalid or oversized animations keep their original download. Telegram's thumbnail can still help the model read a sticker; it does not appear as a second message card. A sticker sent as a reply stays linked to that message.
 
 A file message sent before model setup gets a setup notice without a media download or transcription. If a chat model is connected but speech is not set up, Nod directs you to **Settings → Voice & audio** to connect a voice service or download free voices.
+
+SimpleX accepts text only for now. Nod ignores files and voice messages sent there.
 
 With Telegram or the WhatsApp QR connection, send an image, document, video or audio file with your message. Captions stay with the file. Reply directly to a task message or its file to continue that task. A reply to a pending question goes to the session that asked it.
 
@@ -155,6 +178,8 @@ Nod checks WhatsApp's current web version each time it connects. If WhatsApp tur
 
 Nod tells WhatsApp it's idle after each reply and when it connects, so it doesn't keep your account marked as online.
 
+SimpleX keeps its account and messages in its own encrypted database, in the `simplex` service's volume. Messages you send while Nod is stopped arrive after it reconnects: Nod reads the unread messages from your SimpleX contact and marks each one read once it has it. If the SimpleX service stops, the channel shows **Connection failed** until it comes back. Losing the service's volume loses the bot account, so you link SimpleX again.
+
 Each connected channel shows when your last message from it reached Nod, or that none has yet. If you write and that line doesn't change, Nod isn't receiving your messages: check that you write from the linked account or chat. Nod can read the same line when you ask whether a chat app works.
 
 If messages stop, open **Channels** and select **Reconnect** for Telegram or WhatsApp. Nod restarts message delivery with the saved settings. It keeps your paired Telegram account and saved WhatsApp device keys. A saved Telegram webhook is registered again. Telegram polling errors show the service's status and reason on this page.
@@ -167,7 +192,7 @@ The Channels page checks status every five seconds while visible. During Telegra
 
 ## Answer approval questions
 
-In Telegram, tap one of the two buttons below a new approval question: the action or the refusal, in the question's language. If the question appears without buttons, reply directly to it with yes or no. If it spans more than one message, reply to one of them, including the reply guidance. In WhatsApp, reply directly to the question. See [how approvals work](/trust/approvals/).
+In Telegram, tap one of the two buttons below a new approval question: the action or the refusal, in the question's language. If the question appears without buttons, reply directly to it with yes or no. If it spans more than one message, reply to one of them, including the reply guidance. In WhatsApp and SimpleX, reply directly to the question. See [how approvals work](/trust/approvals/).
 
 The buttons disappear once your answer is recorded. The same happens to answer buttons under a question, which are numbered in the order of its choices, with a long choice shortened to fit. If you tap a button after the approval was answered elsewhere, Telegram says so and removes the buttons. If the approval expired, for example because a later scheduled run replaced the one that asked, Telegram says it expired and removes the buttons. The expired approval never runs. If you still want it, ask Nod again.
 
@@ -175,12 +200,12 @@ Approval buttons work automatically in Telegram polling mode. If you set up a Te
 
 ## Private steps happen in the Nod app
 
-Passwords, saved logins, app sign-ins and payment approvals never go through a chat app. When a task started on Telegram or WhatsApp needs one, Nod asks you to open Nod. Finish the step there, and the task carries on and replies in the chat app.
+Passwords, saved logins, app sign-ins and payment approvals never go through a chat app. When a task started in a chat app needs one, Nod asks you to open Nod. Finish the step there, and the task carries on and replies in the chat app.
 
 ```mermaid
 sequenceDiagram
   actor You
-  participant Chat as Telegram or WhatsApp
+  participant Chat as Chat app
   participant App as Nod app
   participant Nod
   You->>Chat: Book the table with my saved login
@@ -205,6 +230,7 @@ While Nod works on something you asked for in this chat, including a task it sta
 
 - **Telegram** adds a quoted progress section when a task's first message or chat's opening message arrives as one short text message. Named steps use your conversation language. Without a named step, a running labeled tool appears as **Using Gmail**, **Using Slack**, or **Using local files**. The same fallback applies to other apps, websites, and MCP servers. Known tools without a label, such as code and commands, appear by their kind of work, such as **Running code**. A web search appears as **Searching** and its first query, or **Searching the web** without one, and a page read as **Reading** and its site. These fallbacks, and the note shown while Nod retries a failed model request, are in English. The section updates quietly in place and disappears when work stops. The answer arrives separately. You can keep typing and sending messages, or reply to the first message to correct the task. Long or split messages, attachments, visual cards, files and private sign-in or payment links keep typing status only.
 - **WhatsApp** shows **typing…** while connected, except in **Message yourself**, where WhatsApp doesn't show it. The Meta Cloud API also marks your latest message as read and stops typing after its 24-hour reply window closes. The QR connection has no reply window.
+- **SimpleX** has no typing status or progress section. Nod's messages arrive as it sends them.
 - **A message you send while Nod works** gets a 👀 reaction in both apps until Nod reads it, so you know it's queued. Nod leaves its own reaction to that message alone.
 
 Typing stays on through slow steps without extra messages. Work Nod starts on its own, such as a reply your notification rule asks for, shows no typing.
@@ -217,6 +243,8 @@ Reactions work both ways, as they do in the [Nod app](/use/chat/#react-to-messag
 
 - **Nod's reactions.** Nod sometimes reacts to your message with an emoji, such as ❤️ when you thank it or 🎉 for good news. A reaction comes on top of Nod's reply, never instead of it. On Telegram, Nod uses only Telegram's standard reactions.
 - **Your reactions.** React to any Nod message, and Nod saves the reaction for Nod to interpret as a response to that message. A 👍 or 👎 on an action confirmation confirms or declines that exact action. Other reactions can answer questions; Nod asks for confirmation before acting outside chat. Your reactions also show on the original message in the Nod app, including reactions to later parts of a long reply, without adding another chat bubble. Removing a reaction does not undo a response or action already sent.
+
+On SimpleX, Nod can't remove a reaction it added, and SimpleX accepts only some emoji. Nod skips a reaction SimpleX refuses.
 
 If a reaction send fails, its result can be unclear. Nod keeps the attempt and does not send it again. You can ask Nod to remove it. A failed removal keeps the previous reaction.
 
@@ -231,9 +259,9 @@ These commands prepare a report without starting a task. Your selected model wri
 | `/usage`  | This month's spending and app actions, with a PDF statement |
 | `/memory` | A short summary of what Nod remembers, with the full export |
 
-Telegram and the WhatsApp QR connection receive the PDF and export as documents. With the WhatsApp Cloud API, open Nod to get them.
+Telegram and the WhatsApp QR connection receive the PDF and export as documents. With the WhatsApp Cloud API or SimpleX, open Nod to get them.
 
-Both channels have task controls. `/tasks` lists open tasks, with one message per task. Reply to a task message with `/status` to see its goal, steps and state, or `/stop` to stop only that task. `/stop` without a reply stops all active work and closes open tasks. Progress, questions and results stay linked to the same task. See [Track tasks](/use/tasks/#telegram-and-whatsapp-without-a-task-page).
+Every channel has task controls. `/tasks` lists open tasks, with one message per task. Reply to a task message with `/status` to see its goal, steps and state, or `/stop` to stop only that task. `/stop` without a reply stops all active work and closes open tasks. Progress, questions and results stay linked to the same task. See [Track tasks](/use/tasks/#telegram-and-whatsapp-without-a-task-page).
 
 ## Related resources
 
