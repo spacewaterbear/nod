@@ -18,6 +18,11 @@ export function telegramState(setup: ChannelSetupSummary | undefined) {
   };
 }
 
+export function pairingOpen(setup: ChannelSetupSummary | undefined) {
+  const expiry = setup?.pairingExpiresAt;
+  return Boolean(expiry && Date.parse(expiry) > Date.now());
+}
+
 export interface ChannelInfo {
   name: string;
   description: string;
@@ -72,7 +77,7 @@ export const channelInfo: Record<ChannelProvider, ChannelInfo> = {
     avatar: 'bot',
     finishSetup: 'panel',
     needsPairing: (setup) => !setup.pairedUser,
-    watch: (setup) => Boolean(setup?.enabled && !setup.pairedUser),
+    watch: (setup) => Boolean(setup?.enabled && !setup.pairedUser && pairingOpen(setup)),
     connected: (setup) => Boolean(setup.pairedUser),
     reopenAfterReconnect: () => false,
     async prepare({ load, pairingLink }) {

@@ -2,6 +2,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { ExternalLink, UserRound } from './icons';
 import { Button, DialogDescription, DialogTitle, Notice } from './ui';
 import type { ChannelPanel, ChannelPanelProps } from './channel-panel';
+import { pairingOpen } from '../lib/channel-info';
 
 function PairingLink({ url, replaces }: { url: string; replaces?: boolean }) {
   return (
@@ -35,6 +36,7 @@ function PairingLink({ url, replaces }: { url: string; replaces?: boolean }) {
 
 function Setup(props: ChannelPanelProps) {
   const waiting = Boolean(props.setup?.enabled && !props.setup.pairedUser);
+  const open = pairingOpen(props.setup);
   return (
     <>
       <DialogTitle className="channel-wizard-title">
@@ -43,7 +45,12 @@ function Setup(props: ChannelPanelProps) {
       </DialogTitle>
       <DialogDescription>Nod replies only to the SimpleX account you link here.</DialogDescription>
       {(props.error || props.loadError) && <Notice>{props.error || props.loadError}</Notice>}
-      {waiting && props.pairingUrl && <PairingLink url={props.pairingUrl} />}
+      {waiting && open && props.pairingUrl && <PairingLink url={props.pairingUrl} />}
+      {waiting && !open && (
+        <p>
+          The pairing link expired. Select <strong>New link</strong> to get another one.
+        </p>
+      )}
       <div className="channel-wizard-actions">
         {props.setup?.enabled && (
           <Button variant="ghost" size="sm" disabled={props.busy} onClick={props.disconnect}>
@@ -82,7 +89,7 @@ function Manage(props: ChannelPanelProps) {
           </span>
         </div>
       </div>
-      {props.pairingUrl ? (
+      {props.pairingUrl && pairingOpen(props.setup) ? (
         <PairingLink url={props.pairingUrl} replaces />
       ) : (
         <Button
