@@ -8,7 +8,10 @@ import test, { type TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import Fastify from 'fastify';
 import pg from 'pg';
-import type { ChannelSetupConfiguration } from '../src/ports/channel-settings.ts';
+import type {
+  ChannelSetupConfiguration,
+  ChannelSetupVerifier,
+} from '../src/ports/channel-settings.ts';
 import type { ChannelProvider } from '../src/shared/contracts.ts';
 import type {
   ChannelPairingRequest,
@@ -37,6 +40,7 @@ import {
   type SimplexSocketFactory,
 } from '../src/providers/simplex/client.ts';
 import { createSimplexTransport, type SimplexDrop } from '../src/providers/simplex/transport.ts';
+import { createSimplexSetupVerifier } from '../src/providers/simplex/settings.ts';
 
 const token = '987:fixture-never-live';
 
@@ -90,6 +94,7 @@ test('channel observations require pairing or a live link and omit private accou
   assert.deepEqual(channelConnectionObservations([...channels]), [
     { channel: 'telegram', state: 'setup_pending' },
     { channel: 'whatsapp', state: 'configured_unverified' },
+    { channel: 'simplex', state: 'disabled' },
   ]);
   const paired = channelConnectionObservations([
     { ...channels[0], pairingExpiresAt: undefined, allowedUserId: '123' },
@@ -98,6 +103,7 @@ test('channel observations require pairing or a live link and omit private accou
   assert.deepEqual(paired, [
     { channel: 'telegram', state: 'connected' },
     { channel: 'whatsapp', state: 'connected' },
+    { channel: 'simplex', state: 'disabled' },
   ]);
   assert.equal(JSON.stringify(paired).includes('private'), false);
   assert.equal(JSON.stringify(paired).includes('123'), false);
@@ -481,6 +487,7 @@ test(
     assert.deepEqual(managedObservations.at(-1), [
       { channel: 'telegram', state: 'connected' },
       { channel: 'whatsapp', state: 'disabled' },
+      { channel: 'simplex', state: 'disabled' },
     ]);
     for (const secret of [serverToken, 'synthetic-server-meta-token'])
       assert.equal(JSON.stringify(status).includes(secret), false);
@@ -3881,6 +3888,7 @@ test(
       assert.deepEqual(observedChannels.at(-1), [
         { channel: 'telegram', state: 'setup_pending' },
         { channel: 'whatsapp', state: 'disabled' },
+        { channel: 'simplex', state: 'disabled' },
       ]);
       const firstCode = new URL(saved.json().pairingUrl).searchParams.get('start')!;
       assert.equal(
@@ -5183,7 +5191,17 @@ function fakeSimplexClient(options: { unread?: unknown[] } = {}) {
         failNext = undefined;
         throw new SimplexError('command_failed', 'The SimpleX command failed (error).');
       }
-      if (cmd === '/user') return { type: 'activeUser', user: { userId: 1 } };
+      if (cmd === '/user')
+        return { type: 'activeUser', user: { userId: 1, profile: { displayName: 'Nod' } } };
+      if (cmd.startsWith('/_connect '))
+        return {
+          type: 'invitation',
+          connLinkInvitation: {
+            connShortLink: 'https://simplex.example/i#synthetic-short',
+            connFullLink: 'simplex:/invitation#/?synthetic-full',
+          },
+          connection: { pccConnId: 3, pccAgentConnId: 'AGENT-CONN-SYNTHETIC' },
+        };
       if (cmd.startsWith('/_get chat'))
         return { type: 'apiChat', chat: { chatItems: options.unread ?? [] } };
       if (cmd.startsWith('/_send'))
@@ -5497,3 +5515,129 @@ test('simplex channel reports the service state', async () => {
   assert.equal(transport.channels[0].error, undefined);
   await transport.close();
 });
+
+async function simplexSettings(verifier: ChannelSetupVerifier) {
+  const schema = `test_simplex_settings_${randomUUID().replaceAll('-', '')}`;
+  const admin = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new pg.Pool({
+    connectionString: process.env.TEST_DATABASE_URL,
+    options: `-c search_path=${schema}`,
+  });
+  const app = Fastify();
+  const key = randomBytes(32);
+  const settings = await createChannelSettings(pool, {
+    ownerId: 'local-development',
+    keyStore: { id: 'fixture', configured: true, getKey: async () => key },
+    verifier,
+    apply: async () => {},
+  });
+  settings.registerRoutes(app);
+  return {
+    app,
+    settings,
+    async close() {
+      await app.close();
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    },
+  };
+}
+
+test('simplex verifier creates a one-time invitation from the bot', async () => {
+  const fake = fakeSimplexClient();
+  const verifier = createSimplexSetupVerifier({ client: fake.client });
+  assert.deepEqual(await verifier.verify('simplex', {}), {
+    environment: { SIMPLEX_ENABLED: 'true' },
+    summary: { provider: 'simplex', enabled: true, accountName: 'Nod' },
+  });
+  await assert.rejects(verifier.verify('simplex', { url: 'ws://elsewhere' }), /invalid_input/);
+  assert.deepEqual(await verifier.invite!('simplex'), {
+    code: 'AGENT-CONN-SYNTHETIC',
+    link: 'https://simplex.example/i#synthetic-short',
+  });
+  assert.ok(fake.commands.includes('/_connect 1'));
+});
+
+test(
+  'simplex pairing accepts only an unexpired invitation and keeps the paired owner',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    let invitation = 0;
+    const fixture = await simplexSettings({
+      verify: async () => ({
+        environment: { SIMPLEX_ENABLED: 'true' },
+        summary: { provider: 'simplex', enabled: true, accountName: 'Nod' },
+      }),
+      invite: async () => {
+        invitation++;
+        return {
+          code: `AGENT-CONN-${invitation}`,
+          link: `https://simplex.example/i#synthetic-${invitation}`,
+        };
+      },
+    });
+    const request = (senderId: string, code: string): ChannelPairingRequest => ({
+      channelId: 'simplex',
+      accountId: '1',
+      senderId,
+      senderName: 'Sam Synthetic',
+      messageId: `connected:${senderId}`,
+      threadId: senderId,
+      code,
+      sentAt: new Date(),
+    });
+    try {
+      const saved = await fixture.app.inject({
+        method: 'PUT',
+        url: '/api/channel-settings/simplex',
+        payload: {},
+      });
+      assert.equal(saved.statusCode, 200);
+      assert.equal(saved.json().pairingUrl, 'https://simplex.example/i#synthetic-1');
+      assert.equal(await fixture.settings.pair(request('7', 'AGENT-CONN-1')), true);
+      assert.equal((await fixture.settings.environment()).SIMPLEX_ALLOWED_CONTACT_ID, '7');
+      assert.equal(await fixture.settings.pair(request('8', 'AGENT-CONN-1')), false);
+      assert.equal((await fixture.settings.environment()).SIMPLEX_ALLOWED_CONTACT_ID, '7');
+      const status = (await fixture.settings.status()).channels.find(
+        (channel) => channel.provider === 'simplex',
+      );
+      assert.equal(status?.pairedUser, 'Sam Synthetic');
+      const restarted = await fixture.app.inject({
+        method: 'POST',
+        url: '/api/channel-settings/simplex/pairing',
+        payload: {},
+      });
+      assert.equal(restarted.json().pairingUrl, 'https://simplex.example/i#synthetic-2');
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 16 * 60 * 1000 });
+      assert.equal(await fixture.settings.pair(request('9', 'AGENT-CONN-2')), false);
+      t.mock.timers.reset();
+      assert.equal((await fixture.settings.environment()).SIMPLEX_ALLOWED_CONTACT_ID, '7');
+    } finally {
+      await fixture.close();
+    }
+  },
+);
+
+test(
+  'simplex setup reports an unreachable service with its reason',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async () => {
+    const fake = fakeSimplexClient();
+    fake.status(false, 'connection refused');
+    const fixture = await simplexSettings(createSimplexSetupVerifier({ client: fake.client }));
+    try {
+      const saved = await fixture.app.inject({
+        method: 'PUT',
+        url: '/api/channel-settings/simplex',
+        payload: {},
+      });
+      assert.equal(saved.statusCode, 400);
+      assert.match(saved.json().error, /connection refused/);
+      assert.ok(!saved.json().error.includes('ws://'));
+    } finally {
+      await fixture.close();
+    }
+  },
+);

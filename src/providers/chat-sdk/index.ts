@@ -25,7 +25,7 @@ import {
 import { modelServiceError } from '../model-error.ts';
 import { errorCode } from '../../shared/error-code.ts';
 import { shorten } from '../../shared/text.ts';
-import { channelProviders, type ChannelProvider } from '../../shared/contracts.ts';
+import type { ChannelProvider } from '../../shared/contracts.ts';
 import { telegramText, whatsappText } from './format.ts';
 import { contactCards, sharedLocation } from '../../shared/channel-content.ts';
 
@@ -397,6 +397,9 @@ function sameSecret(actual: string | undefined, expected: string) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+const chatSdkProviders = ['telegram', 'whatsapp'] as const satisfies readonly ChannelProvider[];
+type ChatSdkProvider = (typeof chatSdkProviders)[number];
+
 function channelConfiguration(env: Environment) {
   const telegramMissing = [
     'TELEGRAM_BOT_TOKEN',
@@ -422,7 +425,7 @@ function channelConfiguration(env: Environment) {
     whatsappMissing.push('WHATSAPP_PHONE_NUMBER_ID');
   if (env.WHATSAPP_POLICY_CONFIRMED !== 'true') whatsappMissing.push('WHATSAPP_POLICY_CONFIRMED');
   const present = (value: string | undefined) => (value ? [value] : []);
-  const channels: Record<ChannelProvider, Omit<MessagingChannel, 'id' | 'status'>> = {
+  const channels: Record<ChatSdkProvider, Omit<MessagingChannel, 'id' | 'status'>> = {
     telegram: {
       missing: telegramMissing,
       accountId: telegramBotId(env),
@@ -439,7 +442,7 @@ function channelConfiguration(env: Environment) {
       presenceMs: 20000,
     },
   };
-  return channelProviders.map((provider): MessagingChannel => {
+  return chatSdkProviders.map((provider): MessagingChannel => {
     const channel = channels[provider];
     const enabled = env[`${provider.toUpperCase()}_ENABLED`] === 'true';
     return {

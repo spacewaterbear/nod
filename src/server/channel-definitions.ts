@@ -154,4 +154,27 @@ export const channelDefinitions: Record<ChannelProvider, ChannelDefinition> = {
       },
     },
   },
+  simplex: {
+    fields: new Set([
+      'SIMPLEX_ENABLED',
+      'SIMPLEX_ALLOWED_CONTACT_ID',
+      'SIMPLEX_PAIRING_CODE_HASH',
+      'SIMPLEX_PAIRING_EXPIRES_AT',
+    ]),
+    defaultMode: 'bot',
+    modes: ['bot'],
+    managedReady: () => false,
+    state: (simplex) => (simplex.pairedUser ? 'connected' : 'setup_pending'),
+    pairing: {
+      sender: z.object({ senderId: z.string().regex(/^\d{1,20}$/) }),
+      ownerFields: ['SIMPLEX_ALLOWED_CONTACT_ID'],
+      owner: (request) => ({ settings: { SIMPLEX_ALLOWED_CONTACT_ID: request.senderId } }),
+      startOnSave: true,
+      async start(_summary, context) {
+        if (!context.verifier.invite) throw new ChannelSetupFailure('pairing_unavailable');
+        const { code, link } = await context.verifier.invite('simplex');
+        return { code, url: link };
+      },
+    },
+  },
 };

@@ -87,7 +87,7 @@ import type { SpeechProvider, LocalSpeechControls } from '../ports/speech.ts';
 import { createSpeechRouter } from './speech-router.ts';
 import { createLocalSpeechProvider } from '../providers/local-speech/index.ts';
 import type { MessagingTransport } from '../ports/messaging.ts';
-import type { ChannelSetupVerifier } from '../ports/channel-settings.ts';
+import { ChannelSetupFailure, type ChannelSetupVerifier } from '../ports/channel-settings.ts';
 import type { LinkPreviewProvider } from '../ports/link-preview.ts';
 import type { FeedbackDelivery } from '../ports/feedback.ts';
 import { createFeedbackDelivery } from './feedback-delivery.ts';
@@ -95,6 +95,7 @@ import { createN8nTraces } from '../providers/n8n/traces.ts';
 import { createOtlpTelemetry } from '../providers/otlp/telemetry.ts';
 import type { UsageTelemetry } from '../ports/provider-usage.ts';
 import { agentModels, defaultEffort, defaultModel } from '../shared/model-defaults.ts';
+import { createSimplex } from '../providers/simplex/index.ts';
 import { createContainerBrowserComputer } from '../providers/container-browser/index.ts';
 import {
   createDiscoveredTransport,
@@ -241,7 +242,7 @@ import {
   workOrigin,
   type TurnRef,
 } from './thread.ts';
-import type { VaultActivityReason } from '../shared/contracts.ts';
+import type { ChannelProvider, VaultActivityReason } from '../shared/contracts.ts';
 import { createTriage, getPreferences } from './triage.ts';
 import { createTasks } from './tasks.ts';
 import { botAction, botChange, botCreate, botDelete, createBots } from './bots.ts';
@@ -298,6 +299,7 @@ export interface ApplicationAdapters {
     verifier: ChannelSetupVerifier;
     managed?: ReturnType<typeof managedChannelEnvironment>;
     create(environment: Record<string, string>): MessagingTransport | Promise<MessagingTransport>;
+    close?(): void;
   };
   model: {
     provider: string;
@@ -559,11 +561,45 @@ function lazyComposio(
   };
 }
 
+function channelSetupVerifier(
+  verifiers: Record<ChannelProvider, ChannelSetupVerifier>,
+): ChannelSetupVerifier {
+  return {
+    verify: (provider, input) => verifiers[provider].verify(provider, input),
+    async register(provider, configuration) {
+      const register = verifiers[provider].register;
+      if (!register) throw new ChannelSetupFailure('activation_pending');
+      await register(provider, configuration);
+    },
+    async unregister(provider, environment) {
+      await verifiers[provider].unregister?.(provider, environment);
+    },
+    async invite(provider) {
+      const invite = verifiers[provider].invite;
+      if (!invite) throw new ChannelSetupFailure('pairing_unavailable');
+      return invite(provider);
+    },
+  };
+}
+
+const simplexUnavailable: ChannelSetupVerifier = {
+  async verify() {
+    throw new ChannelSetupFailure(
+      'verification_failed',
+      'SimpleX needs the simplex service of the self-hosted deployment.',
+    );
+  },
+};
+
 export function createDefaultAdapters(
   env: Record<string, string | undefined> = process.env,
   computer?: { ready(signal?: AbortSignal): Promise<void>; available(): boolean },
 ): ApplicationAdapters {
   const bootstrap = modelEnvironment(env);
+  const chatSdkVerifier = lazyChatSdkSetupVerifier();
+  const simplexUrl = env.SIMPLEX_URL;
+  const simplex =
+    simplexUrl && /^wss?:\/\//.test(simplexUrl) ? createSimplex({ url: simplexUrl }) : undefined;
   const { provider } = bootstrap;
   const model = bootstrap.model || agentModels[provider];
   const keyStore = checkedKeyStore(
@@ -835,7 +871,11 @@ export function createDefaultAdapters(
     trustModel,
     trustDecisions,
     messagingSetup: {
-      verifier: lazyChatSdkSetupVerifier(),
+      verifier: channelSetupVerifier({
+        telegram: chatSdkVerifier,
+        whatsapp: chatSdkVerifier,
+        simplex: simplex?.verifier ?? simplexUnavailable,
+      }),
       managed: managedChannelEnvironment(env),
       create: async (environment) => {
         const configured = { ...env, ...environment };
@@ -844,29 +884,45 @@ export function createDefaultAdapters(
           (environment.WHATSAPP_ENABLED === 'true' && environment.WHATSAPP_ACCESS_TOKEN
             ? 'cloud'
             : configured.WHATSAPP_MODE);
-        const { createChatSdkTransport } = await import('../providers/chat-sdk/index.ts');
-        if (
-          configured.WHATSAPP_ENABLED !== 'true' ||
-          configured.WHATSAPP_POLICY_CONFIRMED !== 'true' ||
-          !['linked', 'bot', 'self-chat'].includes(mode ?? '')
-        )
-          return createChatSdkTransport(pool, configured);
-        const [{ combineMessagingTransports }, { createWhatsAppLinkedTransport }] =
-          await Promise.all([
-            import('../providers/chat-sdk/combined.ts'),
-            import('../providers/chat-sdk/whatsapp.ts'),
-          ]);
-        return combineMessagingTransports(
-          createChatSdkTransport(pool, { ...configured, WHATSAPP_ENABLED: 'false' }),
-          createWhatsAppLinkedTransport({
-            allowedNumber: configured.WHATSAPP_ALLOWED_NUMBER || undefined,
-            allowedLid: configured.WHATSAPP_ALLOWED_LID || undefined,
-            store: createChannelSessionStore({ pool, ownerId, keyStore }),
-            onDrop: (drop) =>
-              logFailure('channel_message_dropped', null, { provider: 'whatsapp', ...drop }),
-          }),
-        );
+        const linked =
+          configured.WHATSAPP_ENABLED === 'true' &&
+          configured.WHATSAPP_POLICY_CONFIRMED === 'true' &&
+          ['linked', 'bot', 'self-chat'].includes(mode ?? '');
+        const [{ createChatSdkTransport }, whatsapp] = await Promise.all([
+          import('../providers/chat-sdk/index.ts'),
+          linked ? import('../providers/chat-sdk/whatsapp.ts') : undefined,
+        ]);
+        const transports = [
+          createChatSdkTransport(
+            pool,
+            linked ? { ...configured, WHATSAPP_ENABLED: 'false' } : configured,
+          ),
+          ...(whatsapp
+            ? [
+                whatsapp.createWhatsAppLinkedTransport({
+                  allowedNumber: configured.WHATSAPP_ALLOWED_NUMBER || undefined,
+                  allowedLid: configured.WHATSAPP_ALLOWED_LID || undefined,
+                  store: createChannelSessionStore({ pool, ownerId, keyStore }),
+                  onDrop: (drop) =>
+                    logFailure('channel_message_dropped', null, { provider: 'whatsapp', ...drop }),
+                }),
+              ]
+            : []),
+          ...(simplex && configured.SIMPLEX_ENABLED === 'true'
+            ? [
+                simplex.transport({
+                  owner: configured.SIMPLEX_ALLOWED_CONTACT_ID || undefined,
+                  onDrop: (drop) =>
+                    logFailure('channel_message_dropped', null, { provider: 'simplex', ...drop }),
+                }),
+              ]
+            : []),
+        ];
+        if (transports.length === 1) return transports[0];
+        const { combineMessagingTransports } = await import('../providers/chat-sdk/combined.ts');
+        return combineMessagingTransports(...transports);
       },
+      close: () => simplex?.close(),
     },
     linkPreviews: createPublicLinkPreviewProvider(),
     flights: createGoogleFlights(),
@@ -3778,6 +3834,7 @@ async function initializeApplication(
       () => adapters.integrationBrowser?.close(),
       () => adapters.localSpeech?.close(),
       () => channels?.close(),
+      () => adapters.messagingSetup?.close?.(),
       () => activity.close(),
       () => stopThreadWorkers(),
       finishWork,

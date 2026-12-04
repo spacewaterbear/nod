@@ -1,12 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { ChannelProvider, PhoneOffer } from '../../shared/contracts';
+import type { PhoneChannelProvider, PhoneOffer } from '../../shared/contracts';
 import { analyticsForCurrentSession, observeAnalyticsView } from '../lib/analytics';
 import { errorMessage, post } from '../lib/api';
 import { navigate } from '../lib/navigation';
 import { ChoiceBadge, ChoiceCopy } from './choice';
 import { ChevronRight } from './common-icons';
 
-const names: Record<ChannelProvider, string> = { telegram: 'Telegram', whatsapp: 'WhatsApp' };
+const names: Record<PhoneChannelProvider, string> = {
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+};
 
 export function PhoneOfferCard({
   offer,
@@ -32,7 +35,7 @@ export function PhoneOfferCard({
     if (!root.current) return;
     return observeAnalyticsView(root.current, viewKey, 'phone_offer_viewed', { path, trigger });
   }, [path, trigger, viewKey]);
-  async function answer(choice: ChannelProvider | 'not_now') {
+  async function answer(choice: PhoneChannelProvider | 'not_now') {
     if (busy) return;
     const capture = analyticsForCurrentSession();
     setBusy(true);

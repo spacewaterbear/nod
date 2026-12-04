@@ -157,7 +157,7 @@ const modelConnectionProperties = z.object({
   provider: z.enum(modelProviders),
   method: z.enum(['api_key', 'subscription', 'oauth']),
 });
-const analyticsChannelProvider = z.enum(['telegram', 'whatsapp']);
+const analyticsChannelProvider = z.enum(['telegram', 'whatsapp', 'simplex']);
 export const analyticsChannel = z.enum(['web', ...analyticsChannelProvider.options, 'other']);
 const turnProperties = z.object({
   source: z.enum(['user', 'schedule', 'event', 'resume', 'task']),

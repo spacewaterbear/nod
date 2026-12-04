@@ -295,7 +295,7 @@ export interface PhoneOffer {
   turnId?: string;
   messageId?: string;
   trigger?: PhoneOfferTrigger;
-  channels: ChannelProvider[];
+  channels: PhoneChannelProvider[];
 }
 export interface MessageHistoryPage {
   messages: Message[];
@@ -437,8 +437,13 @@ export interface Preferences {
   proactivePaused: boolean;
   localFilesEnabled: boolean;
 }
-export const channelProviders = ['telegram', 'whatsapp'] as const;
+export const channelProviders = ['telegram', 'whatsapp', 'simplex'] as const;
 export type ChannelProvider = (typeof channelProviders)[number];
+export const phoneChannelProviders = [
+  'telegram',
+  'whatsapp',
+] as const satisfies readonly ChannelProvider[];
+export type PhoneChannelProvider = (typeof phoneChannelProviders)[number];
 export interface ChannelLinkStatus {
   pairingId?: string;
   state:

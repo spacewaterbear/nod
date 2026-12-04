@@ -1,7 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
-import type { ChannelProvider, PhoneOffer, PhoneOfferTrigger } from '../shared/contracts.ts';
+import {
+  phoneChannelProviders,
+  type PhoneChannelProvider,
+  type PhoneOffer,
+  type PhoneOfferTrigger,
+} from '../shared/contracts.ts';
 import { logFailure } from './failure-log.ts';
 
 type ChannelState = {
@@ -10,8 +15,6 @@ type ChannelState = {
   ownerLinked: boolean;
   available?: boolean;
 };
-
-const phoneChannels: ChannelProvider[] = ['telegram', 'whatsapp'];
 
 export function channelConnected(channel: ChannelState) {
   return channel.status === 'configured' && channel.ownerLinked && channel.available !== false;
@@ -32,7 +35,7 @@ export function createPhoneOffer(dependencies: {
     });
   }
 
-  async function channels(client: Pool | PoolClient): Promise<ChannelProvider[]> {
+  async function channels(client: Pool | PoolClient): Promise<PhoneChannelProvider[]> {
     const dismissed = (
       await client.query<{ dismissed: boolean }>(
         'SELECT phone_offer_dismissed AS dismissed FROM preferences WHERE owner_id=$1',
@@ -43,7 +46,9 @@ export function createPhoneOffer(dependencies: {
     if (!states) return [];
     const offered = states.some(channelConnected)
       ? []
-      : phoneChannels.filter((provider) => states.some((channel) => channel.provider === provider));
+      : phoneChannelProviders.filter((provider) =>
+          states.some((channel) => channel.provider === provider),
+        );
     if (!offered.length)
       await client.query(
         'UPDATE preferences SET phone_offer_turn=NULL WHERE owner_id=$1 AND phone_offer_turn IS NOT NULL',
@@ -175,7 +180,7 @@ export function createPhoneOffer(dependencies: {
     });
   }
 
-  async function answer(choice: ChannelProvider | 'not_now') {
+  async function answer(choice: PhoneChannelProvider | 'not_now') {
     await pool.query(
       `INSERT INTO preferences(owner_id,phone_offer_dismissed) VALUES($1,$2)
        ON CONFLICT(owner_id) DO UPDATE SET phone_offer_turn=NULL,
@@ -188,7 +193,7 @@ export function createPhoneOffer(dependencies: {
   function registerRoutes(app: FastifyInstance) {
     app.post('/api/phone-offer', async (request) => {
       const { choice } = z
-        .object({ choice: z.enum(['telegram', 'whatsapp', 'not_now']) })
+        .object({ choice: z.enum([...phoneChannelProviders, 'not_now']) })
         .strict()
         .parse(request.body);
       await answer(choice);

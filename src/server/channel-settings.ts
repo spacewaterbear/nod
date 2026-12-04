@@ -658,6 +658,9 @@ export async function createChannelSettings(
       scope.post('/api/channel-settings/whatsapp/phone', { bodyLimit: 1024 }, () =>
         restartPairing('whatsapp'),
       );
+      scope.post('/api/channel-settings/simplex/pairing', { bodyLimit: 1024 }, () =>
+        restartPairing('simplex'),
+      );
       scope.delete<{ Params: { provider: string } }>(
         '/api/channel-settings/:provider',
         async (request) => change(providerSchema.parse(request.params.provider)),

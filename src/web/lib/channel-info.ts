@@ -65,4 +65,20 @@ export const channelInfo: Record<ChannelProvider, ChannelInfo> = {
     connected: (setup) => setup.mode !== 'linked',
     reopenAfterReconnect: (setup) => setup?.mode === 'linked',
   },
+  simplex: {
+    name: 'SimpleX',
+    description: 'Chat with Nod in SimpleX.',
+    pairingRoute: '/api/channel-settings/simplex/pairing',
+    avatar: 'bot',
+    finishSetup: 'panel',
+    needsPairing: (setup) => !setup.pairedUser,
+    watch: (setup) => Boolean(setup?.enabled && !setup.pairedUser),
+    connected: (setup) => Boolean(setup.pairedUser),
+    reopenAfterReconnect: () => false,
+    async prepare({ load, pairingLink }) {
+      const latest = await load();
+      const setup = latest?.channels.find((channel) => channel.provider === 'simplex');
+      if (latest?.ready && setup?.enabled && !setup.pairedUser) await pairingLink();
+    },
+  },
 };
