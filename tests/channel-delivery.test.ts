@@ -5241,7 +5241,7 @@ function fakeSimplexClient(options: { unread?: unknown[]; contactStatus?: string
   let error: string | undefined;
   let sent = 100;
   let failNext: string | undefined;
-  let failDetail: string | undefined;
+  let failTypes: string[] = [];
   const client: SimplexClient = {
     get connected() {
       return connected;
@@ -5253,7 +5253,7 @@ function fakeSimplexClient(options: { unread?: unknown[]; contactStatus?: string
       commands.push(cmd);
       if (failNext && cmd.startsWith(failNext)) {
         failNext = undefined;
-        throw new SimplexError('command_failed', 'The SimpleX command failed (error).', failDetail);
+        throw new SimplexError('command_failed', 'The SimpleX command failed (error).', failTypes);
       }
       if (cmd === '/user')
         return { type: 'activeUser', user: { userId: 1, profile: { displayName: 'Nod' } } };
@@ -5303,9 +5303,9 @@ function fakeSimplexClient(options: { unread?: unknown[]; contactStatus?: string
       error = reason;
       for (const notify of statusListeners) notify();
     },
-    fail(prefix: string, detail?: string) {
+    fail(prefix: string, types: string[] = []) {
       failNext = prefix;
-      failDetail = detail;
+      failTypes = types;
     },
   };
 }
@@ -5749,7 +5749,7 @@ test('simplex treats a contact that is not ready as removed', async () => {
   const fake = fakeSimplexClient();
   const transport = createSimplexTransport({ client: fake.client, owner: '7', onDrop: () => {} });
   await drainSimplex(transport);
-  fake.fail('/_send', 'error/contactNotReady');
+  fake.fail('/_send', ['error', 'contactNotReady']);
   await assert.rejects(
     transport.post({ channelId: 'simplex', accountId: '1', threadId: '7', text: 'hello' }),
     /The SimpleX contact was removed\. Pair again from Channels\./,

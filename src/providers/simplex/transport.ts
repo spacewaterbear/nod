@@ -1,12 +1,6 @@
 import { splitMessage } from '@chat-adapter/whatsapp';
 import { z } from 'zod';
-import type {
-  ChannelPairingRequest,
-  InboundMessage,
-  InboundReaction,
-  MessagingChannel,
-  MessagingTransport,
-} from '../../ports/messaging.ts';
+import type { MessagingChannel, MessagingTransport } from '../../ports/messaging.ts';
 import { whatsappText } from '../chat-sdk/format.ts';
 import { SimplexError, type SimplexClient, type SimplexEvent } from './client.ts';
 
@@ -29,16 +23,12 @@ const chatItem = z.looseObject({
   quotedItem: z.looseObject({ itemId: id.optional() }).optional(),
   file: z.unknown().optional(),
 });
+const chatInfo = z.looseObject({
+  type: z.string(),
+  contact: z.looseObject({ contactId: id, contactStatus: z.string().optional() }).optional(),
+});
 const newChatItems = z.looseObject({
-  chatItems: z.array(
-    z.looseObject({
-      chatInfo: z.looseObject({
-        type: z.string(),
-        contact: z.looseObject({ contactId: id }).optional(),
-      }),
-      chatItem,
-    }),
-  ),
+  chatItems: z.array(z.looseObject({ chatInfo, chatItem })),
 });
 const contactEvent = z.looseObject({
   contact: z.looseObject({
@@ -61,14 +51,7 @@ const reactionEvent = z.looseObject({
 });
 const userResponse = z.looseObject({ user: z.looseObject({ userId: id }) });
 const chatResponse = z.looseObject({
-  chat: z.looseObject({
-    chatInfo: z
-      .looseObject({
-        contact: z.looseObject({ contactStatus: z.string().optional() }).optional(),
-      })
-      .optional(),
-    chatItems: z.array(chatItem),
-  }),
+  chat: z.looseObject({ chatInfo, chatItems: z.array(chatItem) }),
 });
 const sentResponse = z.looseObject({
   chatItems: z.array(
@@ -78,140 +61,135 @@ const sentResponse = z.looseObject({
 const textTypes = new Set(['text', 'link']);
 const fileTypes = new Set(['file', 'image', 'video', 'voice']);
 
+type Classified =
+  | { kind: 'ignore' }
+  | { kind: 'drop'; reason: SimplexDrop['reason'] }
+  | {
+      kind: 'text';
+      contactId: string;
+      itemId: number;
+      text: string;
+      quoted?: number;
+      sentAt: Date;
+    };
+
+function classify(
+  chat: z.infer<typeof chatInfo>,
+  item: z.infer<typeof chatItem>,
+  owner: string | undefined,
+): Classified {
+  if (item.chatDir.type !== 'directRcv' && item.chatDir.type !== 'groupRcv')
+    return { kind: 'ignore' };
+  if (item.content.type !== 'rcvMsgContent') return { kind: 'ignore' };
+  if (chat.type !== 'direct') return { kind: 'drop', reason: 'group' };
+  const contactId = String(chat.contact?.contactId);
+  if (!owner || contactId !== owner) return { kind: 'drop', reason: 'other_contact' };
+  const message = item.content.msgContent;
+  if (item.file !== undefined || (message && fileTypes.has(message.type)))
+    return { kind: 'drop', reason: 'attachment' };
+  if (!message || !textTypes.has(message.type) || message.text === undefined)
+    return { kind: 'drop', reason: 'unsupported' };
+  return {
+    kind: 'text',
+    contactId,
+    itemId: item.meta.itemId,
+    text: message.text,
+    quoted: item.quotedItem?.itemId,
+    sentAt: new Date(item.meta.itemTs),
+  };
+}
+
 export function createSimplexTransport(options: {
   client: SimplexClient;
   owner?: string;
   onDrop(drop: SimplexDrop): void;
 }): MessagingTransport {
   const { client } = options;
-  let owner = options.owner;
-  let removed = false;
+  let owner = options.owner ? { id: options.owner, removed: false } : undefined;
   let userId: string | undefined;
   let inputListener: (() => void) | undefined;
   let syncing: Promise<void> | undefined;
-  const pairings: ChannelPairingRequest[] = [];
-  const messages: InboundMessage[] = [];
-  const reactions: InboundReaction[] = [];
+  const pairings: { contactId: string; name: string; code: string; at: Date }[] = [];
+  const messages: Extract<Classified, { kind: 'text' }>[] = [];
+  const reactions: { contactId: string; itemId: number; emoji: string | null }[] = [];
   const seen = new Set<string>();
-  const channel: MessagingChannel = {
-    id: 'simplex',
-    status: 'configured',
-    missing: [],
-    allowedSenderIds: owner ? [owner] : [],
-    supportsAttachments: false,
-    available: false,
-  };
 
-  function refresh() {
-    channel.accountId = userId;
-    channel.allowedSenderIds = owner && !removed ? [owner] : [];
-    channel.available = client.connected && Boolean(userId);
-    channel.error = removed ? removedError : client.error;
-  }
-  function wake() {
-    inputListener?.();
-  }
-  function remember(itemId: string) {
-    if (seen.has(itemId)) return false;
-    seen.add(itemId);
+  const activeOwner = () => (owner && !owner.removed ? owner.id : undefined);
+  function remember(itemId: number) {
+    const key = String(itemId);
+    if (seen.has(key)) return false;
+    seen.add(key);
     if (seen.size > seenLimit) seen.delete(seen.values().next().value!);
     return true;
   }
-  function inbound(item: z.infer<typeof chatItem>) {
-    const message = item.content.msgContent;
-    if (item.file !== undefined || (message && fileTypes.has(message.type)))
-      return options.onDrop({ reason: 'attachment' });
-    if (!message || !textTypes.has(message.type) || message.text === undefined)
-      return options.onDrop({ reason: 'unsupported' });
-    const messageId = String(item.meta.itemId);
-    if (!owner || !remember(messageId)) return;
-    messages.push({
-      channelId: 'simplex',
-      accountId: userId ?? '',
-      senderId: owner,
-      messageId,
-      threadId: owner,
-      text: message.text,
-      ...(item.quotedItem?.itemId !== undefined
-        ? { replyToMessageId: String(item.quotedItem.itemId) }
-        : {}),
-      sentAt: new Date(item.meta.itemTs),
-    });
-  }
-  function received(item: z.infer<typeof chatItem>, chat: { type: string; contactId?: number }) {
-    if (item.chatDir.type !== 'directRcv' && item.chatDir.type !== 'groupRcv') return;
-    if (item.content.type !== 'rcvMsgContent') return;
-    if (chat.type !== 'direct') return options.onDrop({ reason: 'group' });
-    if (!owner || removed || String(chat.contactId) !== owner)
-      return options.onDrop({ reason: 'other_contact' });
-    inbound(item);
+  function take(chat: z.infer<typeof chatInfo>, item: z.infer<typeof chatItem>) {
+    const classified = classify(chat, item, activeOwner());
+    if (classified.kind === 'drop') options.onDrop({ reason: classified.reason });
+    else if (classified.kind === 'text' && remember(classified.itemId)) messages.push(classified);
   }
   function handle(event: SimplexEvent) {
-    if (event.type === 'newChatItems') {
-      const parsed = newChatItems.safeParse(event);
-      if (!parsed.success) return;
-      for (const { chatInfo, chatItem: item } of parsed.data.chatItems)
-        received(item, { type: chatInfo.type, contactId: chatInfo.contact?.contactId });
-    } else if (event.type === 'contactConnected') {
-      const parsed = contactEvent.safeParse(event);
-      const contact = parsed.data?.contact;
-      if (!contact?.activeConn) return;
-      const contactId = String(contact.contactId);
-      pairings.push({
-        channelId: 'simplex',
-        accountId: userId ?? '',
-        senderId: contactId,
-        senderName:
-          (contact.profile?.displayName || contact.localDisplayName || '').slice(0, 200) ||
-          'your SimpleX account',
-        messageId: `connected:${contactId}`,
-        threadId: contactId,
-        code: contact.activeConn.agentConnId,
-        sentAt: new Date(),
-      });
-    } else if (event.type === 'contactDeletedByContact') {
-      const parsed = contactEvent.safeParse(event);
-      if (parsed.success && owner && String(parsed.data.contact.contactId) === owner)
-        removed = true;
-    } else if (event.type === 'chatItemReaction') {
-      const parsed = reactionEvent.safeParse(event);
-      const reaction = parsed.data?.reaction;
-      if (
-        !parsed.success ||
-        !reaction ||
-        reaction.chatReaction.chatDir.type !== 'directRcv' ||
-        !owner ||
-        String(reaction.chatInfo.contact?.contactId) !== owner
-      )
+    switch (event.type) {
+      case 'newChatItems': {
+        const parsed = newChatItems.safeParse(event);
+        if (parsed.success)
+          for (const { chatInfo: chat, chatItem: item } of parsed.data.chatItems) take(chat, item);
+        break;
+      }
+      case 'contactConnected': {
+        const contact = contactEvent.safeParse(event).data?.contact;
+        if (contact?.activeConn)
+          pairings.push({
+            contactId: String(contact.contactId),
+            name:
+              (contact.profile?.displayName || contact.localDisplayName || '').slice(0, 200) ||
+              'your SimpleX account',
+            code: contact.activeConn.agentConnId,
+            at: new Date(),
+          });
+        break;
+      }
+      case 'contactDeletedByContact': {
+        const contact = contactEvent.safeParse(event).data?.contact;
+        if (owner && contact && String(contact.contactId) === owner.id)
+          owner = { id: owner.id, removed: true };
+        break;
+      }
+      case 'chatItemReaction': {
+        const parsed = reactionEvent.safeParse(event);
+        const current = activeOwner();
+        const reaction = parsed.data?.reaction;
+        if (
+          parsed.success &&
+          reaction &&
+          current &&
+          reaction.chatReaction.chatDir.type === 'directRcv' &&
+          String(reaction.chatInfo.contact?.contactId) === current
+        )
+          reactions.push({
+            contactId: current,
+            itemId: reaction.chatReaction.chatItem.meta.itemId,
+            emoji: parsed.data.added ? reaction.chatReaction.reaction.emoji : null,
+          });
+        break;
+      }
+      default:
         return;
-      reactions.push({
-        channelId: 'simplex',
-        accountId: userId ?? '',
-        senderId: owner,
-        messageId: String(reaction.chatReaction.chatItem.meta.itemId),
-        reaction: parsed.data.added ? reaction.chatReaction.reaction.emoji : null,
-      });
-    } else return;
-    refresh();
-    wake();
+    }
+    inputListener?.();
   }
   async function synchronize() {
     if (!client.connected) return;
-    const user = userResponse.parse(await client.request('/user'));
-    userId = String(user.user.userId);
-    for (const message of messages) message.accountId = userId;
-    for (const pairing of pairings) pairing.accountId = userId;
-    for (const reaction of reactions) reaction.accountId = userId;
-    if (owner && !removed) {
-      const chat = chatResponse.parse(await client.request(`/_get chat @${owner} count=50`));
-      if (chat.chat.chatInfo?.contact?.contactStatus === 'deleted') removed = true;
+    userId = String(userResponse.parse(await client.request('/user')).user.userId);
+    const current = activeOwner();
+    if (current) {
+      const { chat } = chatResponse.parse(await client.request(`/_get chat @${current} count=50`));
+      if (chat.chatInfo.contact?.contactStatus === 'deleted')
+        owner = { id: current, removed: true };
       else
-        for (const item of [...chat.chat.chatItems].sort((a, b) => a.meta.itemId - b.meta.itemId))
-          if (item.meta.itemStatus?.type === 'rcvNew')
-            received(item, { type: 'direct', contactId: Number(owner) });
+        for (const item of chat.chatItems)
+          if (item.meta.itemStatus?.type === 'rcvNew') take(chat.chatInfo, item);
     }
-    refresh();
-    if (messages.length) wake();
+    if (messages.length) inputListener?.();
   }
   function sync() {
     syncing ??= synchronize().finally(() => {
@@ -220,16 +198,16 @@ export function createSimplexTransport(options: {
     return syncing;
   }
   function target(input: { channelId: string; accountId: string; threadId: string }) {
-    if (removed) throw new Error(removedError);
+    if (owner?.removed) throw new Error(removedError);
     if (
       input.channelId !== 'simplex' ||
       !owner ||
       !userId ||
       input.accountId !== userId ||
-      input.threadId !== owner
+      input.threadId !== owner.id
     )
       throw new Error('The SimpleX target is unavailable.');
-    return owner;
+    return owner.id;
   }
   async function send(contact: string, text: string, quotedItemId?: number) {
     let reply: SimplexEvent;
@@ -243,56 +221,90 @@ export function createSimplexTransport(options: {
         ])}`,
       );
     } catch (error) {
-      if (error instanceof SimplexError && error.detail?.split('/').includes('contactNotReady')) {
-        removed = true;
-        refresh();
+      if (error instanceof SimplexError && error.types.includes('contactNotReady')) {
+        owner = { id: contact, removed: true };
         throw new Error(removedError);
       }
       throw error;
     }
-    const response = sentResponse.parse(reply);
-    return response.chatItems.map(({ chatItem: item }) => String(item.meta.itemId));
+    return sentResponse
+      .parse(reply)
+      .chatItems.map(({ chatItem: item }) => String(item.meta.itemId));
   }
 
   const unsubscribe = client.subscribe(handle);
   const stopStatus = client.onStatus(() => {
-    refresh();
     if (client.connected) void sync().catch(() => {});
   });
   void sync().catch(() => {});
 
   return {
-    get channels() {
-      refresh();
-      return [channel];
+    get channels(): MessagingChannel[] {
+      const current = activeOwner();
+      return [
+        {
+          id: 'simplex',
+          status: 'configured',
+          missing: [],
+          accountId: userId,
+          allowedSenderIds: current ? [current] : [],
+          supportsAttachments: false,
+          available: client.connected && Boolean(userId),
+          error: owner?.removed ? removedError : client.error,
+        },
+      ];
     },
     onInput(listener) {
       inputListener = listener;
     },
     link(request) {
-      if (request.channelId !== 'simplex') return;
-      owner = request.senderId;
-      removed = false;
-      refresh();
+      if (request.channelId === 'simplex') owner = { id: request.senderId, removed: false };
     },
     async poll(accept, pair, react) {
       if (!userId || syncing) await sync();
-      if (!userId) return;
+      const accountId = userId;
+      if (!accountId) return;
       while (pairings.length) {
-        await pair?.(pairings[0]);
+        const { contactId, name, code, at } = pairings[0];
+        await pair?.({
+          channelId: 'simplex',
+          accountId,
+          senderId: contactId,
+          senderName: name,
+          messageId: `connected:${contactId}`,
+          threadId: contactId,
+          code,
+          sentAt: at,
+        });
         pairings.shift();
       }
-      messages.sort((a, b) => Number(a.messageId) - Number(b.messageId));
+      messages.sort((a, b) => a.itemId - b.itemId);
       while (messages.length) {
         const message = messages[0];
-        await accept(message);
+        await accept({
+          channelId: 'simplex',
+          accountId,
+          senderId: message.contactId,
+          messageId: String(message.itemId),
+          threadId: message.contactId,
+          text: message.text,
+          ...(message.quoted !== undefined ? { replyToMessageId: String(message.quoted) } : {}),
+          sentAt: message.sentAt,
+        });
         messages.shift();
         await client
-          .request(`/_read chat items @${message.threadId} ${message.messageId}`)
+          .request(`/_read chat items @${message.contactId} ${message.itemId}`)
           .catch(() => {});
       }
       while (reactions.length) {
-        await react?.(reactions[0]);
+        const reaction = reactions[0];
+        await react?.({
+          channelId: 'simplex',
+          accountId,
+          senderId: reaction.contactId,
+          messageId: String(reaction.itemId),
+          reaction: reaction.emoji,
+        });
         reactions.shift();
       }
     },

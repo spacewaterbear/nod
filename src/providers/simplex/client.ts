@@ -12,7 +12,7 @@ export class SimplexError extends Error {
   constructor(
     readonly reason: 'unreachable' | 'timeout' | 'closed' | 'command_failed',
     message: string,
-    readonly detail?: string,
+    readonly types: readonly string[] = [],
   ) {
     super(message);
   }
@@ -51,20 +51,18 @@ const webSocket: SimplexSocketFactory = (url, handlers) => {
 
 function commandFailure(resp: SimplexEvent) {
   const parsed = errorTypes.safeParse(resp.chatError);
-  const reason = parsed.success
+  const types = parsed.success
     ? [
         parsed.data.type,
         parsed.data.errorType?.type,
         parsed.data.storeError?.type,
         parsed.data.agentError?.type,
-      ]
-        .filter(Boolean)
-        .join('/')
-    : '';
+      ].filter((type): type is string => Boolean(type))
+    : [];
   return new SimplexError(
     'command_failed',
-    `The SimpleX command failed${reason ? ` (${reason})` : ''}.`,
-    reason || undefined,
+    `The SimpleX command failed${types.length ? ` (${types.join('/')})` : ''}.`,
+    types,
   );
 }
 
