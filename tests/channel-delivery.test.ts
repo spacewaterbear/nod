@@ -41,6 +41,7 @@ import {
 } from '../src/providers/simplex/client.ts';
 import { createSimplexTransport, type SimplexDrop } from '../src/providers/simplex/transport.ts';
 import { createSimplexSetupVerifier } from '../src/providers/simplex/settings.ts';
+import { combineMessagingTransports } from '../src/providers/chat-sdk/combined.ts';
 
 const token = '987:fixture-never-live';
 
@@ -5641,3 +5642,16 @@ test(
     }
   },
 );
+
+test('simplex keeps its owner contact when another channel unlinks', async () => {
+  const fake = fakeSimplexClient();
+  const transport = createSimplexTransport({ client: fake.client, owner: '7', onDrop: () => {} });
+  await drainSimplex(transport);
+  await combineMessagingTransports(transport).unlink!();
+  assert.equal(
+    fake.commands.some((cmd) => cmd.startsWith('/_delete')),
+    false,
+  );
+  assert.deepEqual(transport.channels[0].allowedSenderIds, ['7']);
+  await transport.close();
+});

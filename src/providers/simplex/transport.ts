@@ -257,12 +257,6 @@ export function createSimplexTransport(options: {
       removed = false;
       refresh();
     },
-    async unlink() {
-      const current = owner;
-      owner = undefined;
-      refresh();
-      if (current) await client.request(`/_delete @${current} full`).catch(() => {});
-    },
     async poll(accept, pair, react) {
       if (!userId || syncing) await sync();
       while (pairings.length) {
