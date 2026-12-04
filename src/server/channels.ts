@@ -899,7 +899,7 @@ export async function createChannels(pool: Pool, options: ChannelOptions) {
     const { accountId, senderId, messageId, threadId, sentAt, replyToMessageId } = parsed.data;
     let { text } = parsed.data;
     const identity = { provider: channelId, account_id: accountId, sender_id: senderId };
-    if (closed || replacing) return;
+    if (closed || replacing) throw new Error('Channel configuration changed.');
     if (!permitted(identity)) return dropped('not_linked');
     let media: Awaited<ReturnType<ChannelMedia['prepare']>> | undefined;
     try {

@@ -2499,6 +2499,68 @@ test(
 );
 
 test(
+  'a message that reaches a closing or replaced channel is refused, not silently dropped',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    for (const mode of ['close', 'replace'] as const)
+      await t.test(mode, async (t) => {
+        const { pool, create, transport } = await outboxFixture(t);
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let polled = false;
+        let result: 'resolved' | 'rejected' | undefined;
+        transport.poll = async (accept) => {
+          if (polled) return;
+          polled = true;
+          await gate;
+          await accept({
+            channelId: 'telegram',
+            accountId: 'bot',
+            senderId: '111',
+            messageId: 'late',
+            threadId: 'chat-owner',
+            text: 'Arrived while the channel stopped',
+            sentAt: new Date(),
+          }).then(
+            () => {
+              result = 'resolved';
+            },
+            (error: unknown) => {
+              result = 'rejected';
+              throw error;
+            },
+          );
+        };
+        const channels = await create();
+        try {
+          const draining = channels.drain();
+          await until(() => polled);
+          const stopping =
+            mode === 'close'
+              ? channels.close()
+              : channels.replaceTransport({ ...transport, poll: async () => {} });
+          release();
+          await stopping;
+          await draining;
+          assert.equal(result, 'rejected');
+          assert.equal(
+            (
+              await pool.query(
+                "SELECT count(*)::int AS count FROM channel_inbox WHERE source_id='channel:telegram:bot:late'",
+              )
+            ).rows[0].count,
+            0,
+          );
+        } finally {
+          await channels.close();
+        }
+      });
+  },
+);
+
+test(
   'Telegram retries an unconfirmed unchanged status in place, including after restart',
   { skip: !process.env.TEST_DATABASE_URL },
   async (t) => {
