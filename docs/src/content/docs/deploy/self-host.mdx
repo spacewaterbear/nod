@@ -203,7 +203,7 @@ For environment-managed channels, see the [configuration reference](/deploy/conf
 
 ## Add the SimpleX channel
 
-SimpleX runs in an optional `simplex` container. It holds Nod's SimpleX bot account and its encrypted database. The server reaches it on a private Docker network. Nothing else reaches it.
+SimpleX runs in an optional `simplex` container. It holds Nod's SimpleX bot account and its encrypted database. Its API answers only the Nod server container, on a private Docker network.
 
 <Steps>
 

@@ -149,6 +149,22 @@ The images build from the checked-out source. Pin a release or commit so you can
 
 Database migrations run when Nod starts. Don't point an older application version at an already upgraded database. To roll back, restore the pre-update backup into a fresh installation using its recorded revision.
 
+### Update the SimpleX CLI
+
+The `simplex` image pins one SimpleX CLI release and checks its SHA-256 checksum. To use a newer release:
+
+1. Read the SimpleX release notes and create a backup.
+2. In `deployment/self-host/simplex/Dockerfile`, change the release in the download URL and the two checksums. Take the checksums from the release's assets.
+3. Rebuild and restart only that service:
+
+   ```sh title="Terminal"
+   docker compose --file compose.yaml --env-file .env --profile simplex up -d --build --wait simplex
+   ```
+
+4. In **Channels**, check that SimpleX is connected, then send Nod a message from SimpleX.
+
+The CLI API can change between releases, and a newer CLI can upgrade its database. To roll back, restore the backup's `simplex-data` volume together with the previous Dockerfile.
+
 ## Rotate access
 
 Generate a replacement token on the server:

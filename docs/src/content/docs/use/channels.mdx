@@ -41,7 +41,7 @@ Replies keep their bold text, lists, links, quotes, and code. A table arrives as
 
 Open **Channels** in the sidebar, then select **Connect** on Telegram, WhatsApp or SimpleX. Nod checks your details before it saves them, and keeps them encrypted, outside the chat.
 
-If Telegram or the WhatsApp Cloud API rejects setup, Nod shows the service's HTTP status and reason. If Nod can't reach the service, it says so, and names the network error when it recognizes one, such as `ECONNREFUSED` or a timeout after 15 seconds. Submitted tokens and secrets are replaced with `[redacted]`. If Nod can't reach the SimpleX service, it says so. If webhook registration fails after setup was saved, the error also states that message delivery is unconfirmed.
+If Telegram or the WhatsApp Cloud API rejects setup, Nod shows the service's HTTP status and reason. If Nod can't reach the service, it says so, and names the network error when it recognizes one, such as `ECONNREFUSED` or a timeout after 15 seconds. Submitted tokens and secrets are replaced with `[redacted]`. If Nod can't reach the SimpleX service, it says so: check that the `simplex` service runs. If webhook registration fails after setup was saved, the error also states that message delivery is unconfirmed.
 
 On a self-hosted server, leave that channel's environment variables blank or unset to use this setup. A channel configured through the environment is server-managed: edit its settings in `.env` and [apply the configuration](/deploy/configuration/#apply-configuration-changes).
 
@@ -192,7 +192,7 @@ The Channels page checks status every five seconds while visible. During Telegra
 
 ## Answer approval questions
 
-In Telegram, tap one of the two buttons below a new approval question: the action or the refusal, in the question's language. If the question appears without buttons, reply directly to it with yes or no. If it spans more than one message, reply to one of them, including the reply guidance. In WhatsApp and SimpleX, reply directly to the question. See [how approvals work](/trust/approvals/).
+In Telegram, tap one of the two buttons below a new approval question: the action or the refusal, in the question's language. If the question appears without buttons, reply directly to it with yes or no. If it spans more than one message, reply to one of them, including the reply guidance. In WhatsApp and SimpleX, reply directly to the question. SimpleX can't show a complete schedule instruction, so approve schedules in the Nod app. See [how approvals work](/trust/approvals/).
 
 The buttons disappear once your answer is recorded. The same happens to answer buttons under a question, which are numbered in the order of its choices, with a long choice shortened to fit. If you tap a button after the approval was answered elsewhere, Telegram says so and removes the buttons. If the approval expired, for example because a later scheduled run replaced the one that asked, Telegram says it expired and removes the buttons. The expired approval never runs. If you still want it, ask Nod again.
 

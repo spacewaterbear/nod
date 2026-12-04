@@ -26,7 +26,7 @@ One Node process serves the React client and runs the Fastify API, the agent run
 ```mermaid
 flowchart TD
   web([Web client]):::accent --> api[API and server features]
-  channels([Telegram · WhatsApp]) --> api
+  channels([Telegram · WhatsApp · SimpleX]) --> api
   api --> db[(PostgreSQL<br/>and pg-boss jobs)]
   db --> worker[Thread-drain worker]
   worker --> runtime[Agent runtime]
