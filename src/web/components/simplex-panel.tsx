@@ -1,5 +1,6 @@
 import { QRCodeSVG } from 'qrcode.react';
-import { ExternalLink, UserRound } from './icons';
+import { ExternalLink } from './icons';
+import { AllowedAccount } from './allowed-account';
 import { Button, DialogDescription, DialogTitle, Notice } from './ui';
 import type { ChannelPanel, ChannelPanelProps } from './channel-panel';
 import { pairingOpen } from '../lib/channel-info';
@@ -78,17 +79,7 @@ function Setup(props: ChannelPanelProps) {
 function Manage(props: ChannelPanelProps) {
   return (
     <>
-      <div className="channel-authorized-account" data-analytics-private>
-        <span className="app-account-avatar" aria-hidden="true">
-          <UserRound size={18} />
-        </span>
-        <div className="compact-account-details">
-          <span className="channel-identity-label">Allowed account</span>
-          <span className="compact-account-name">
-            {props.setup?.pairedUser || 'Your SimpleX account'}
-          </span>
-        </div>
-      </div>
+      <AllowedAccount name={props.setup?.pairedUser || 'Your SimpleX account'} />
       {props.pairingUrl && pairingOpen(props.setup) ? (
         <PairingLink url={props.pairingUrl} replaces />
       ) : (

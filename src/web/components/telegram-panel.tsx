@@ -1,7 +1,8 @@
 import { useEffect, useId, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Collapsible } from '@base-ui/react/collapsible';
-import { ExternalLink, UserRound } from './icons';
+import { ExternalLink } from './icons';
+import { AllowedAccount } from './allowed-account';
 import { TelegramLink, TelegramSetup } from './telegram-setup';
 import { Button, DialogDescription, DialogTitle } from './ui';
 import type { ChannelPanel, ChannelPanelProps } from './channel-panel';
@@ -120,22 +121,10 @@ function Manage(props: ChannelPanelProps) {
   const url = telegramBotUrl(props.setup?.accountHandle);
   return (
     <>
-      <div className="channel-authorized-account" data-analytics-private>
-        <span className="app-account-avatar" aria-hidden="true">
-          <UserRound size={18} />
-        </span>
-        <div className="compact-account-details">
-          <span className="channel-identity-label">Allowed account</span>
-          <span className="compact-account-name">
-            {props.setup?.pairedUser || 'Your Telegram account'}
-          </span>
-          {props.setup?.pairedUsername && (
-            <span className="compact-account-email">
-              @{props.setup.pairedUsername.replace(/^@/, '')}
-            </span>
-          )}
-        </div>
-      </div>
+      <AllowedAccount
+        name={props.setup?.pairedUser || 'Your Telegram account'}
+        username={props.setup?.pairedUsername}
+      />
       {!props.setup?.managed &&
         (status.waiting && props.pairingUrl ? (
           <TelegramLink url={props.pairingUrl} title="Scan to link another Telegram account">
