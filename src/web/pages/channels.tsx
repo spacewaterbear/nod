@@ -233,7 +233,10 @@ export function Channels() {
     };
   });
   const connected = channels.filter((channel) => channel.connected);
-  const available = channels.filter((channel) => !channel.connected);
+  const available = channels.filter(
+    (channel) =>
+      !channel.connected && (settings?.offered ?? channelProviders).includes(channel.provider.id),
+  );
   function close() {
     returnToDisconnect.current = false;
     setEditing(null);

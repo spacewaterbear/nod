@@ -262,6 +262,7 @@ export async function createChannelSettings(
     keyStore: CredentialKeyStore;
     verifier: ChannelSetupVerifier;
     managed?: ReturnType<typeof managedChannelEnvironment>;
+    offered?: readonly ChannelProvider[];
     apply(environment: Record<string, string>): Promise<void>;
     linkStatus?(): Promise<ChannelLinkStatus>;
     cancelPairing?(pairingId: string, restart?: boolean): Promise<boolean>;
@@ -334,6 +335,7 @@ export async function createChannelSettings(
     };
     const result = {
       ready: options.keyStore.configured,
+      offered: options.offered ?? channelProviders,
       channels: await Promise.all(
         rows.map(async (row) => {
           const pairedUser = await savedNumber(row).catch(() => undefined);

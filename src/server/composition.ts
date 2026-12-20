@@ -242,7 +242,11 @@ import {
   workOrigin,
   type TurnRef,
 } from './thread.ts';
-import type { ChannelProvider, VaultActivityReason } from '../shared/contracts.ts';
+import {
+  channelProviders,
+  type ChannelProvider,
+  type VaultActivityReason,
+} from '../shared/contracts.ts';
 import { createTriage, getPreferences } from './triage.ts';
 import { createTasks } from './tasks.ts';
 import { botAction, botChange, botCreate, botDelete, createBots } from './bots.ts';
@@ -298,6 +302,7 @@ export interface ApplicationAdapters {
   messagingSetup?: {
     verifier: ChannelSetupVerifier;
     managed?: ReturnType<typeof managedChannelEnvironment>;
+    offered?: readonly ChannelProvider[];
     create(environment: Record<string, string>): MessagingTransport | Promise<MessagingTransport>;
     close?(): void;
   };
@@ -877,6 +882,9 @@ export function createDefaultAdapters(
         simplex: simplex?.verifier ?? simplexUnavailable,
       }),
       managed: managedChannelEnvironment(env),
+      offered: simplex
+        ? channelProviders
+        : channelProviders.filter((provider) => provider !== 'simplex'),
       create: async (environment) => {
         const configured = { ...env, ...environment };
         const mode =
@@ -3617,6 +3625,7 @@ async function initializeApplication(
         keyStore: adapters.keyStore,
         verifier: setup.verifier,
         managed: setup.managed,
+        offered: setup.offered,
         linkStatus: async () => {
           if (!channels) throw new Error('Messaging is not ready.');
           return channels.pairing();
