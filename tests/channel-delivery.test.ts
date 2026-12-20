@@ -29,6 +29,7 @@ import {
   type ChannelConnectionObservation,
 } from '../src/server/channel-settings.ts';
 import { createChannels } from '../src/server/channels.ts';
+import { createChannelMedia } from '../src/server/channel-media.ts';
 import { withFailureLog } from '../src/server/failure-log.ts';
 import { transaction } from '../src/server/transaction.ts';
 import type { LiveWork } from '../src/server/activity.ts';
@@ -2503,60 +2504,104 @@ test(
   { skip: !process.env.TEST_DATABASE_URL },
   async (t) => {
     for (const mode of ['close', 'replace'] as const)
-      await t.test(mode, async (t) => {
-        const { pool, create, transport } = await outboxFixture(t);
-        let release = () => {};
-        const gate = new Promise<void>((resolve) => {
-          release = resolve;
+      for (const stage of ['before intake', 'during the inbox check', 'during a download'] as const)
+        await t.test(`${mode} ${stage}`, async (t) => {
+          const { pool, create, transport } = await outboxFixture(t);
+          let release = () => {};
+          const gate = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          let paused = false;
+          const pause = async () => {
+            paused = true;
+            await gate;
+          };
+          if (stage === 'during the inbox check') {
+            const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+            Object.assign(pool, {
+              query: async (...args: unknown[]) => {
+                if (String(args[0]).startsWith('SELECT state FROM channel_inbox')) await pause();
+                return query(...args);
+              },
+            });
+          }
+          let polled = false;
+          let result: 'resolved' | 'rejected' | undefined;
+          transport.poll = async (accept) => {
+            if (polled) return;
+            polled = true;
+            if (stage === 'before intake') await pause();
+            await accept({
+              channelId: 'telegram',
+              accountId: 'bot',
+              senderId: '111',
+              messageId: 'late',
+              threadId: 'chat-owner',
+              text: 'Arrived while the channel stopped',
+              sentAt: new Date(),
+              ...(stage === 'during a download'
+                ? {
+                    attachments: [
+                      {
+                        name: 'photo.jpg',
+                        mimeType: 'image/jpeg',
+                        size: 3,
+                        read: async (signal?: AbortSignal) => {
+                          await pause();
+                          signal?.throwIfAborted();
+                          return new Uint8Array([1, 2, 3]);
+                        },
+                      },
+                    ],
+                  }
+                : {}),
+            }).then(
+              () => {
+                result = 'resolved';
+              },
+              (error: unknown) => {
+                result = 'rejected';
+                throw error;
+              },
+            );
+          };
+          const channels = await create(
+            stage === 'during a download'
+              ? {
+                  media: createChannelMedia({
+                    artifacts: {
+                      storeArtifact: async () => {
+                        throw new Error('A stopped channel must not save media.');
+                      },
+                    },
+                    speech: { transcribe: async () => '' },
+                  }),
+                }
+              : {},
+          );
+          try {
+            const draining = channels.drain();
+            await until(() => paused);
+            const stopping =
+              mode === 'close'
+                ? channels.close()
+                : channels.replaceTransport({ ...transport, poll: async () => {} });
+            release();
+            await stopping;
+            await draining;
+            assert.equal(result, 'rejected');
+            assert.equal(
+              (
+                await pool.query(
+                  "SELECT count(*)::int AS count FROM channel_inbox WHERE source_id='channel:telegram:bot:late'",
+                )
+              ).rows[0].count,
+              0,
+            );
+          } finally {
+            await channels.close();
+          }
         });
-        let polled = false;
-        let result: 'resolved' | 'rejected' | undefined;
-        transport.poll = async (accept) => {
-          if (polled) return;
-          polled = true;
-          await gate;
-          await accept({
-            channelId: 'telegram',
-            accountId: 'bot',
-            senderId: '111',
-            messageId: 'late',
-            threadId: 'chat-owner',
-            text: 'Arrived while the channel stopped',
-            sentAt: new Date(),
-          }).then(
-            () => {
-              result = 'resolved';
-            },
-            (error: unknown) => {
-              result = 'rejected';
-              throw error;
-            },
-          );
-        };
-        const channels = await create();
-        try {
-          const draining = channels.drain();
-          await until(() => polled);
-          const stopping =
-            mode === 'close'
-              ? channels.close()
-              : channels.replaceTransport({ ...transport, poll: async () => {} });
-          release();
-          await stopping;
-          await draining;
-          assert.equal(result, 'rejected');
-          assert.equal(
-            (
-              await pool.query(
-                "SELECT count(*)::int AS count FROM channel_inbox WHERE source_id='channel:telegram:bot:late'",
-              )
-            ).rows[0].count,
-            0,
-          );
-        } finally {
-          await channels.close();
-        }
-      });
   },
 );
 

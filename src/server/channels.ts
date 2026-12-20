@@ -947,7 +947,8 @@ export async function createChannels(pool: Pool, options: ChannelOptions) {
         );
         return false;
       }
-      if (closed || replacing || receiveSignal.aborted || !permitted(identity)) return;
+      if (closed || replacing || receiveSignal.aborted || !permitted(identity))
+        throw new Error('Channel configuration changed.');
       const requestModelSetup = async () => {
         await transaction(async (client) => {
           if (!(await currentConversation(client))) return;
@@ -986,7 +987,8 @@ export async function createChannels(pool: Pool, options: ChannelOptions) {
           text = [text, media.text].filter(Boolean).join('\n\n');
           if (text.length > 100_000) throw new ChannelMediaFailure('text_too_long');
         } catch (error) {
-          if (closed || replacing || receiveSignal.aborted || !permitted(identity)) return;
+          if (closed || replacing || receiveSignal.aborted || !permitted(identity))
+            throw new Error('Channel configuration changed.');
           if (error instanceof ChannelMediaFailure && error.cause)
             logFailure('channel_attachment_unavailable', error.cause);
           if (modelMissingAtIntake || options.modelConfigured?.() === false) {
