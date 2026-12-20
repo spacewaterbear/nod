@@ -258,7 +258,9 @@ export function createSimplexTransport(options: {
       inputListener = listener;
     },
     link(request) {
-      if (request.channelId === 'simplex') owner = { id: request.senderId, removed: false };
+      if (request.channelId !== 'simplex') return;
+      owner = { id: request.senderId, removed: false };
+      void sync().catch(() => {});
     },
     async poll(accept, pair, react) {
       if (!userId || syncing) await sync();

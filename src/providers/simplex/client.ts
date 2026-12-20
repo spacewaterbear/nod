@@ -10,7 +10,6 @@ export type SimplexSocketFactory = (
 
 export class SimplexError extends Error {
   constructor(
-    readonly reason: 'unreachable' | 'timeout' | 'closed' | 'command_failed',
     message: string,
     readonly types: readonly string[] = [],
   ) {
@@ -21,7 +20,7 @@ export class SimplexError extends Error {
 export interface SimplexClient {
   readonly connected: boolean;
   readonly error: string | undefined;
-  request(cmd: string, signal?: AbortSignal): Promise<SimplexEvent>;
+  request(cmd: string): Promise<SimplexEvent>;
   subscribe(listener: (event: SimplexEvent) => void): () => void;
   onStatus(listener: () => void): () => void;
   close(): void;
@@ -60,7 +59,6 @@ function commandFailure(resp: SimplexEvent) {
       ].filter((type): type is string => Boolean(type))
     : [];
   return new SimplexError(
-    'command_failed',
     `The SimpleX command failed${types.length ? ` (${types.join('/')})` : ''}.`,
     types,
   );
@@ -135,7 +133,7 @@ export function createSimplexClient(options: {
     error = wasConnected
       ? 'The SimpleX service closed the connection.'
       : 'The SimpleX service could not be reached.';
-    failAll(new SimplexError('closed', 'The SimpleX connection closed before the reply.'));
+    failAll(new SimplexError('The SimpleX connection closed before the reply.'));
     changed();
     if (!closed) retry = setTimeout(connect, delays[Math.min(attempt++, delays.length - 1)]);
   }
@@ -175,26 +173,17 @@ export function createSimplexClient(options: {
     get error() {
       return error;
     },
-    request(cmd, signal) {
+    request(cmd) {
       const current = socket;
       if (!current || !connected)
-        return Promise.reject(
-          new SimplexError('unreachable', error ?? 'The SimpleX service is not connected.'),
-        );
+        return Promise.reject(new SimplexError(error ?? 'The SimpleX service is not connected.'));
       const corrId = randomUUID();
       return new Promise<SimplexEvent>((resolve, reject) => {
         const timer = setTimeout(() => {
           settle(corrId);
-          reject(new SimplexError('timeout', 'The SimpleX service did not reply in time.'));
+          reject(new SimplexError('The SimpleX service did not reply in time.'));
         }, timeout);
         pending.set(corrId, { resolve, reject, timer });
-        signal?.addEventListener(
-          'abort',
-          () => {
-            if (settle(corrId)) reject(signal.reason);
-          },
-          { once: true },
-        );
         current.send(JSON.stringify({ corrId, cmd }));
       });
     },
@@ -213,7 +202,7 @@ export function createSimplexClient(options: {
       const current = socket;
       socket = undefined;
       connected = false;
-      failAll(new SimplexError('closed', 'The SimpleX connection closed before the reply.'));
+      failAll(new SimplexError('The SimpleX connection closed before the reply.'));
       current?.close();
     },
   };

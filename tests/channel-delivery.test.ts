@@ -5187,7 +5187,7 @@ test('simplex client times out and ignores the late response', async () => {
   fake.sockets[0].handlers.open();
   await assert.rejects(
     client.request('/user'),
-    (error) => error instanceof SimplexError && error.reason === 'timeout',
+    (error) => error instanceof SimplexError && /did not reply in time/.test(error.message),
   );
   assert.doesNotThrow(() => fake.reply(0, 0, { type: 'activeUser' }));
   client.close();
@@ -5224,13 +5224,13 @@ test('simplex client reconnects and rejects pending requests when the socket clo
   fake.sockets[0].handlers.close();
   await assert.rejects(
     pending,
-    (error) => error instanceof SimplexError && error.reason === 'closed',
+    (error) => error instanceof SimplexError && /closed before the reply/.test(error.message),
   );
   assert.equal(client.connected, false);
   assert.ok(client.error);
   await assert.rejects(
     client.request('/user'),
-    (error) => error instanceof SimplexError && error.reason === 'unreachable',
+    (error) => error instanceof SimplexError && /closed the connection/.test(error.message),
   );
   await sleep(5);
   assert.equal(fake.sockets.length, 2);
@@ -5298,7 +5298,7 @@ function fakeSimplexClient(options: { unread?: unknown[]; contactStatus?: string
       commands.push(cmd);
       if (failNext && cmd.startsWith(failNext)) {
         failNext = undefined;
-        throw new SimplexError('command_failed', 'The SimpleX command failed (error).', failTypes);
+        throw new SimplexError('The SimpleX command failed (error).', failTypes);
       }
       if (cmd === '/user')
         return { type: 'activeUser', user: { userId: 1, profile: { displayName: 'Nod' } } };
@@ -5514,6 +5514,31 @@ test('simplex turns the invitation contact into a pairing request', async () => 
   );
   transport.link!(pairings[0]);
   assert.deepEqual(transport.channels[0].allowedSenderIds, ['7']);
+  await transport.close();
+});
+
+test('simplex delivers a message the owner sent before pairing finished', async () => {
+  const early = simplexItem(7, 11, simplexText('hello right away'));
+  const fake = fakeSimplexClient({ unread: [early.chatItem] });
+  const drops: SimplexDrop[] = [];
+  const transport = createSimplexTransport({
+    client: fake.client,
+    onDrop: (drop) => drops.push(drop),
+  });
+  fake.emit({
+    type: 'contactConnected',
+    contact: { contactId: 7, activeConn: { agentConnId: 'AGENT-CONN-SYNTHETIC' } },
+  });
+  fake.emit({ type: 'newChatItems', chatItems: [early] });
+  const before = await drainSimplex(transport);
+  assert.deepEqual(before.messages, []);
+  assert.deepEqual(drops, [{ reason: 'other_contact' }]);
+  transport.link!(before.pairings[0]);
+  const after = await drainSimplex(transport);
+  assert.deepEqual(
+    after.messages.map(({ senderId, messageId, text }) => ({ senderId, messageId, text })),
+    [{ senderId: '7', messageId: '11', text: 'hello right away' }],
+  );
   await transport.close();
 });
 
